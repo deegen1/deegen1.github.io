@@ -1,7 +1,7 @@
 /*------------------------------------------------------------------------------
 
 
-audio.js - v3.13
+audio.js - v3.15
 
 Copyright 2024 Alec Dee - MIT license - SPDX: MIT
 2dee.net - akdee144@gmail.com
@@ -70,6 +70,16 @@ History
      Moved SFX consts to global.
 3.13
      Cleaned up up variable declarations.
+3.14
+     Simplified sound effect generation and removed 10kb. Removed compiling
+     effects because it's too difficult to manage.
+     Biquad coefficient equations are now half the size. Added test vectors
+     and corrected the gain calculation for peaking and shelf filters.
+     get() no longer wraps around.
+     Simplified WAV data writing.
+3.15
+     Added @ operator to get value of a node at a particular time.
+     Improved guitar string sound effect.
 
 
 --------------------------------------------------------------------------------
@@ -78,50 +88,12 @@ TODO
 
 Keep under 50kb, minus header.
 
-Better explanation of compiled form in article.
+Add FIR filters. Replace biquad?
 
-Why do delay filters need a phase correction?
+Replace xylophone function with script.
 
-Sound effects
-	Allow notes (A5, C#4, etc) for frequencies.
-	Set snd.data=null when playing. Swap in when done.
-	Remove tbl
-	Optimize %mod lines in sfx.fill(). Replace with a-=floor(a/b)*b;
-	let u=acc+phase;u-=Math.floor(u/mod)*mod;
-	let v=acc+freq*sndrate;
-	df32[n+5]=v-Math.floor(v/mod)*mod;
-	Simplify attribute naming in namemap[].
-	Configure delay filter to cache at a static frequency. If rate is too
-	small accumulate till we have enough. If too large, split up and fill
-	multiple values. fill=delay_freq/play_freq
-	Go through sound design book. Thunder, crickets, etc.
-	Dial up sound scratching. Use for electric guitar type sound.
-
-Audio keeps playing
-	How to tell if a page actually unloaded?
-	// Some browsers continue playing on refresh or back.
-	window.addEventListener("beforeunload",()=>{state.release();});
-	window.addEventListener("popstate",()=>{state.release();});
-	release() {
-		// Stop and release all audio.
-		if (this.mute<0) {return;}
-		console.log("releasing");
-		while (this.queue) {this.queue.remove();}
-		this.mute=-1;
-		if (Audio.def===def) {Audio.def=null;}
-	}
-
-
-get(i) {
-	let len=this.len;
-	let data=this.data;
-	if (len<2) {return len?data[0]:0;}
-	i-=floor(i/len)*len;
-	let d0=~~i,d1=d0+1;
-	i-=d0;
-	d1=d1<len?d1:0;
-	return data[d0]*(1-i)+data[d1]*i;
-}
+fromwav()
+	Simplify wav loading.
 
 
 */
@@ -129,7 +101,7 @@ get(i) {
 
 
 //---------------------------------------------------------------------------------
-// Audio - v3.13
+// Audio - v3.15
 
 
 class AudioSound {
@@ -154,16 +126,15 @@ class AudioSound {
 
 
 	get(i) {
-		let len=this.len;
-		let data=this.data;
-		if (len<2) {return len?data[0]:0;}
-		if (i<0) {i=(i%len)+len;}
-		else if (i>=len) {i%=len;}
-		let j0=~~i;
-		i-=j0;
-		let j1=j0+1<len?j0+1:0;
-		return data[j0]*(1-i)+data[j1]*i;
+		let len=this.len-1;
+		let i0=~~i,i1=i0<len?i0+1:len;
+		if (!(i>=0 && i<=len && i0<=len)) {return 0;}
+		let data=this.data,f=i-i0;
+		return data[i0]*(1-f)+data[i1]*f;
 	}
+
+
+	copy() {return this.slicelen();}
 
 
 	slicelen(start=0,len=Infinity) {
@@ -188,12 +159,9 @@ class AudioSound {
 	}
 
 
-	copy() {return this.slicelen();}
-
-
 	resizelen(len) {
 		// Over-allocate in case we keep modifying the sound.
-		len=isNaN(len) || len<0?0:(len|0);
+		len=len>0?len>>>0:0;
 		this.loaded=true;
 		let olddata=this.data;
 		let oldlen=olddata?olddata.length:-1;
@@ -349,39 +317,32 @@ class AudioSound {
 
 	towav() {
 		// Convert the sound to a 32-bit floating point WAV file.
-		// Helper functions.
-		function write32(i,x) {
-			for (let j=0;j<4;j++) {data[i+j]=(x>>>(j*8))&255;}
-		}
-		function write16(i,x) {
-			for (let j=0;j<2;j++) {data[i+j]=(x>>>(j*8))&255;}
-		}
-		let convu8 =new Uint8Array([1,0,0,0]);
-		let convf32=new Float32Array(convu8.buffer,0);
-		let little =(new Uint32Array(convu8.buffer))[0]===1;
-		function writef32(i,x) {
-			convf32[0]=x;
-			for (let j=0;j<4;j++) {data[i+(little?j:(3-j))]=convu8[j];}
-		}
+		// Endian agnostic helper functions.
+		let convu32=new Uint32Array([0]);
+		let convf32=new Float32Array(convu32.buffer,0);
+		function writeu32(i,x) {for (let j=0;j<4;j++) {data[i+j]=(x>>>(j*8))&255;}}
+		function writeu16(i,x) {for (let j=0;j<2;j++) {data[i+j]=(x>>>(j*8))&255;}}
+		function writef32(i,x) {convf32[0]=x;writeu32(i,convu32[0]);}
 		// Write RIFF and WAVE signatures.
-		let bytes=4,bits=bytes*8,chan=1,fmt=3,freq=Math.round(this.freq);
+		let bytes=4,bits=bytes*8,chan=1,fmt=3;
+		let freq=Math.round(this.freq);
 		let sndlen=this.len,snddata=this.data;
-		let data=new Uint8Array(sndlen*bytes*chan+12+24+8);
-		write32(0,0x46464952);
-		write32(4,data.length-8);
-		write32(8,0x45564157);
+		let data=new Uint8Array(sndlen*bytes*chan+44);
+		writeu32( 0,0x46464952);
+		writeu32( 4,data.length-8);
+		writeu32( 8,0x45564157);
 		// Write format block.
-		write32(12,0x20746d66);
-		write32(16,16);
-		write16(20,fmt);
-		write16(22,chan);
-		write32(24,freq);
-		write32(28,freq*bytes*chan);
-		write16(32,bytes*chan);
-		write16(34,bits);
+		writeu32(12,0x20746d66);
+		writeu32(16,16);
+		writeu16(20,fmt);
+		writeu16(22,chan);
+		writeu32(24,freq);
+		writeu32(28,freq*bytes*chan);
+		writeu16(32,bytes*chan);
+		writeu16(34,bits);
 		// Write data block.
-		write32(36,0x61746164);
-		write32(40,data.length-44);
+		writeu32(36,0x61746164);
+		writeu32(40,data.length-44);
 		for (let s=0;s<sndlen;s++) {
 			writef32(44+s*4,snddata[s]);
 		}
@@ -469,766 +430,6 @@ class AudioSound {
 		}
 		for (let i=0;i<len;i++) {data[i]*=mul;}
 		return this;
-	}
-
-}
-
-
-const CON=0,VAR=1,OP=2;
-const EXPR=0,ENV=1,TBL=2,TRI=3,PLS=4,SAW=5,SIN=6,SQR=7,NOI=8,DEL=9,OSC0=2,OSC1=7;
-const LPF=10,HPF=11,BPF=12,NPF=13,APF=14,PKF=15,LSF=16,HSF=17,FIL0=10,FIL1=17;
-const VBITS=24,VMASK=(1<<VBITS)-1,PBITS=8,PMASK=(1<<PBITS)-1;
-
-
-class AudioSFX {
-
-	// Array Format
-	//  Offset | Data
-	// --------+--------------
-	//         | Header data
-	//       0 | [u32 next]
-	//       4 | [u32 in stop]
-	//       8 |      [u32 src stop 1] [u32 src 1] [u32 src 2] ... [dst 1]
-	//   stop1 |      [u32 src stop 2] [u32 src 1] [u32 src 2] ... [dst 2]
-	//   stop2 |      ...
-	//         |      VAR/OP format: [8: OP,24: addr]
-	//         |      CON    format: [8: OP,24: addr] [f32 con]
-	//  instop | Node data
-	//       0 | [u32 type]
-	//       4 | [f32 output]
-	//       8 | [f32 field 1]
-	//      12 | [f32 field 2]
-	//      16 | ...
-	//    next | Next node header
-
-	// Rules
-	// Node names begin with a # symbol. The last node is used as output.
-	// Node outputs can be used as inputs for most parameters.
-	// Ex, a square wave modulated by a sine wave: #osc: SIN F 200 #out: SQR F #osc
-	// Combine inputs with reverse polish notation. Leftover terms are summed.
-	// Ex, (#osca*2)+(#oscb-1): #out: SQR F #osca 2 * #oscb 1 -
-
-
-	constructor(str) {
-		this.parse(str);
-	}
-
-
-	reset() {
-		this.di32.set(this.orig);
-	}
-
-
-	tosound(time=10,silence=0.1,freq=44100) {
-		// Plays the effect until a max time or span of silence.
-		time*=freq;
-		silence*=freq;
-		if (!(time>=0)) {throw `invalid time: ${time}`;}
-		if (!(silence>=0)) {silence=time;}
-		if (time>=Infinity && silence>=Infinity) {throw `infinite sfx`;}
-		let snd=new AudioSound(freq,0);
-		let genlen=Math.floor(0.1*freq)+1;
-		let maxlen=time<0x3fffffff?Math.round(time):0x3fffffff;
-		let sillen=silence<maxlen?Math.round(silence):maxlen;
-		// Fill until max time or silence.
-		const thres=1e-5;
-		let sndlen=0,silpos=0;
-		while (sndlen<maxlen && sndlen<silpos+sillen) {
-			let pos=sndlen;
-			sndlen+=genlen;
-			if (sndlen>maxlen) {sndlen=maxlen;}
-			snd.resizelen(sndlen);
-			this.fill(snd,pos,sndlen-pos);
-			let data=snd.data;
-			while (pos<sndlen) {
-				let x=data[pos++];
-				if (x<-thres || x>thres) {silpos=pos;}
-			}
-		}
-		snd.resizelen(silpos);
-		this.reset();
-		return snd;
-	}
-
-
-	addr(name) {
-		// Gets the address of #node.attr. Ex: #osc1.f
-		let addr=this.namemap[name];
-		if (addr===undefined) {throw name+" not found";}
-		return addr;
-	}
-
-
-	geti(name) {return this.di32[this.addr(name)];}
-	getf(name) {return this.df32[this.addr(name)];}
-	seti(name,val) {this.di32[this.addr(name)]=val;return this;}
-	setf(name,val) {this.df32[this.addr(name)]=val;return this;}
-
-
-	// ----------------------------------------
-	// Parser
-
-
-	parse(seqstr) {
-		// Last node is used as output. Node names must start with #.
-		// Translating addresses: (node_num+1)<<8+param_num
-		this.namemap={};
-		let nodetypes=[
-			{str:"expr" ,type: 0,params:" "},
-			{str:"env"  ,type: 1,params:"asri "},
-			{str:"tbl"  ,type: 2,params:"fphl t"},
-			{str:"tri"  ,type: 3,params:"fphl "},
-			{str:"pulse",type: 4,params:"fphl w"},
-			{str:"saw"  ,type: 5,params:"fphl "},
-			{str:"sin"  ,type: 6,params:"fphl "},
-			{str:"sqr"  ,type: 7,params:"fphl "},
-			{str:"noise",type: 8,params:"hl  "},
-			{str:"del"  ,type: 9,params:"tmi "},
-			{str:"lpf"  ,type:10,params:"fbgi"},
-			{str:"hpf"  ,type:11,params:"fbgi"},
-			{str:"bpf"  ,type:12,params:"fbgi"},
-			{str:"npf"  ,type:13,params:"fbgi"},
-			{str:"apf"  ,type:14,params:"fbgi"},
-			{str:"pkf"  ,type:15,params:"fbgi"},
-			{str:"lsf"  ,type:16,params:"fbgi"},
-			{str:"hsf"  ,type:17,params:"fbgi"}
-		];
-		seqstr=seqstr.toLowerCase();
-		let s=0,seqlen=seqstr.length;
-		let sndfreq=44100;
-		let ndecl=new Int32Array(seqlen>>1);
-		let naddr=new Int32Array(seqlen>>1);
-		let node=null,nparam=0,nodes=0,nid=0;
-		let name="";
-		let paramarr=new Array(10);
-		let paramcon=new Array(10);
-		let dpos=0;
-		let di32=new Int32Array(0);
-		let df32=new Float32Array(di32.buffer);
-		let hash=1;
-		function addhash(val) {
-			hash+=val;
-			hash=Math.imul(hash^(hash>>>17),0x7eccc553)>>>0;
-			return hash;
-		}
-		function error(msg,s0,s1) {
-			let line=1,start=0;
-			for (let i=0;i<s0;i++) {if (seqstr.charCodeAt(i)===10) {start=i+1;line++;}}
-			if (s1===undefined) {s1=s0+1;s0=start;}
-			let argsum=seqstr.substring(s0,s1);
-			throw "Sequencer error:\n\tError: "+msg+"\n\tLine : "+line+"\n\targs : "+argsum;
-		}
-		function getc() {return s<seqlen?seqstr.charCodeAt(s):0;}
-		function findc(str,c) {
-			let i=str.length;while (--i>=0 && str.charCodeAt(i)!==c) {}
-			return i;
-		}
-		// Hash the string to vary our noise.
-		for (let i=0;i<seqlen;i++) {addhash(seqstr.charCodeAt(i));}
-		while (s<seqlen || node) {
-			// Read through whitespace and comments.
-			let c;
-			while ((c=getc())<33 && c>0) {s++;}
-			if (c===39 || c===34) {
-				// If " stop at ". If ' stop at \n.
-				let eoc=c===34?34:10;
-				do {s++;} while ((c=getc())!==eoc && c>0);
-				s++;
-				continue;
-			}
-			// Stop at :'"
-			let c0=getc(),s0=s++;
-			while ((c=getc())>32 && c!==34 && c!==39 && c!==58) {s++;}
-			// Types: 0 const, 1 node, 2 op, 3 process
-			let tval=nodes,tid=3,s1=s;
-			while ((c=getc())<33 && c>0) {s++;}
-			if (!node && c!==58) {
-				// Node type. If we can't identify it, default to EXPR.
-				let n=nodetypes.length,str=seqstr.substring(s0,s1);
-				while (--n>=0 && str!==nodetypes[n].str) {}
-				node=nodetypes[n>0?n:0];
-				let params=node.params.length;
-				for (let i=0;i<params;i++) {paramarr[i]=new Array();}
-				nparam=0;
-				if (n>=0) {continue;}
-			}
-			if (c0===35) {
-				// Find the node's ID.
-				while (--tval>=0) {
-					let i=ndecl[tval],j=s1-1;
-					while (j>=s0 && seqstr[i]===seqstr[j]) {i--;j--;}
-					if (j<s0) {break;}
-				}
-				// If we have a new node name or a definition.
-				if (tval<0) {tval=nodes++;naddr[tval]=-s0-1;ndecl[tval]=s1-1;}
-				if (c!==58) {tid=VAR;tval=((tval+1)<<PBITS)|1;}
-				else {s++;if (naddr[tval]>=0) {error("node already defined",s0,s1);}}
-			} else if (s1-s0<2 && c0>96 && c0<123) {
-				// Parameter.
-				nparam=findc(node.params,c0);
-				if (nparam<0) {error("invalid parameter",s0,s1);}
-				continue;
-			} else if (s1-s0<2 && c0 && (c0<48 || c0>57)) {
-				// Operator.
-				tval=findc(" ~_+-*%/^<>",c0);
-				if (tval<0) {error("invalid operator",s0,s1);}
-				tid=OP;
-			} else if (c0) {
-				// Parse numbers in format: [+-]\d*(\.\d*)?
-				let i=s0,d=0;
-				c=i<s1?seqstr.charCodeAt(i):0;
-				let neg=c===45?-1:1;
-				if (c===45 || c===43) {i++;}
-				let num=0,den=1;
-				while (i<s1 && (c=seqstr.charCodeAt(i)-48)>=0 && c<=9) {d=1;i++;num=num*10+c;}
-				if (c===-2) {i++;}
-				while (i<s1 && (c=seqstr.charCodeAt(i)-48)>=0 && c<=9) {d=1;i++;den*=0.1;num+=c*den;}
-				if (i<s1 || !d) {error("invalid token",s0,s1);}
-				tval=neg*num;
-				tid=CON;
-			}
-			// Process the token.
-			if (tid<3) {
-				if (!node) {error("node type undefined",s0,s);}
-				paramarr[nparam].push({type:tid,val:tval});
-				continue;
-			}
-			if (node) {
-				// Make sure expressions are valid and preprocess constant expressions.
-				let params=node.params.length;
-				let type=node.type;
-				for (let i=0;i<params;i++) {
-					// Don't evaluate osc.p.
-					let stack=paramarr[i];
-					if (type===TBL && i===5) {continue;}
-					let h=0;
-					for (let p of stack) {
-						h+=p.type!==OP?1:(p.val<3?0:-1);
-						if (h<=0) {error("not enough operands in expression: "+node.str,s0-1);}
-					}
-					// Sum everything left in the stack.
-					while (h-->1) {
-						let p={type:OP,val:3},l=stack.length;
-						stack.push(p);
-						while (l>2 && stack[l-2].type!==OP) {stack[l]=stack[l-1];l--;}
-						stack[l]=p;
-					}
-					h=0;
-					for (let j=0;j<stack.length;j++) {
-						let p=stack[j];
-						if (p.type===OP) {
-							let min=p.val<3?1:2;
-							let p1=stack[h-min],p2=stack[h-1];
-							if (p1.type===CON && p2.type===CON) {
-								let v1=p1.val,v2=p2.val;
-								switch (p.val) {
-									case 0 : break;
-									case 1 : v1=-v1;break;
-									case 2 : v1=Math.floor(v1);break;
-									case 3 : v1+=v2;break;
-									case 4 : v1-=v2;break;
-									case 5 : v1*=v2;break;
-									case 6 : v1%=v2;break;
-									case 7 : v1/=v2;break;
-									case 8 : v1=Math.pow(v1,v2);break;
-									case 9 : v1=v1<v2?v1:v2;break;
-									case 10: v1=v1>v2?v1:v2;break;
-								}
-								h-=min;
-								p.type=CON;
-								p.val=v1;
-							}
-						}
-						stack[h++]=p;
-					}
-					paramarr[i]=stack.slice(0,h);
-				}
-				let param=paramarr;
-				let iscon=paramcon;
-				for (let i=0;i<params;i++) {
-					iscon[i]=1;
-					for (let p of param[i]) {iscon[i]&=p.type===CON;}
-				}
-				// Default arguments.
-				let noff=(nid+1)<<PBITS;
-				let size=params;
-				let def=[],negp=-1;
-				if (type===EXPR) {
-					size=0;
-					def=[0];
-				} else if (type===ENV) {
-					def=[0,0,0,1,0];
-				} else if (type>=OSC0 && type<=OSC1) {
-					def=[NaN,0,1,-1,0,0.5];
-					negp=3;
-					if (type===TBL) {
-						if (!iscon[5]) {error("table points must be constants",s0-1);}
-						let p=param[5],len=p.length;
-						if (len<4) {error("table must have at least 2 points",s0-1);}
-						if (len&1) {error("table must have an even number of values: "+len,s0-1);}
-						for (let i=2;i<len;i+=2) {
-							let j=i,x=p[j],y=p[j+1];
-							while (j>0 && p[j-2].val>x.val) {p[j]=p[j-2];p[j+1]=p[j-1];j-=2;}
-							p[j]=x;p[j+1]=y;
-						}
-						if (p[0].val!==0) {error("table must start at x=0",s0-1);}
-						for (let i=1;i<len;i+=2) {p[i].val=p[i].val*0.5+0.5;}
-						size+=len-1;
-					}
-				} else if (type===NOI) {
-					// noise
-					def=[1,-1,addhash(3),addhash(5)|1];
-					negp=1;
-				} else if (type===DEL) {
-					// delay
-					if (!param[0].length) {error("delay must have a time",s0-1);}
-					if (!param[1].length && iscon[0]) {param[1].push({type:CON,val:param[0][0].val});}
-					let max=(param[1].length===1 && iscon[1])?param[1][0].val:NaN;
-					let len=Math.floor(sndfreq*max)+2;
-					if (isNaN(len)) {error("max delay must be constant",s0-1);}
-					def=[NaN,NaN,0,0];
-					size+=len;
-				} else if (type>=FIL0 && type<=FIL1) {
-					size+=10;
-					def=[NaN,1,1,NaN];
-				} else {
-					error("unknown known type: "+type,s0-1);
-				}
-				if (negp>0 && !param[negp].length && param[negp-1].length) {
-					// set to -[h]
-					let h=negp-1;
-					if (iscon[h]) {param[negp].push({type:CON,val:-param[h][0].val});}
-					else {param[negp].push({type:VAR,val:noff+2+h},{type:OP,val:1});}
-					iscon[negp]=iscon[h];
-				}
-				for (let p=0;p<params;p++) {
-					if (!param[p].length) {
-						if (isNaN(def[p])) {error(node.params[p]+" must have a value",s0-1);}
-						param[p].push({type:CON,val:def[p]});
-					}
-				}
-				// Overallocate to fit our data.
-				let resize=dpos+4+size;
-				for (let p=0;p<params;p++) {resize+=!iscon[p]?param[p].length*2+2:0;}
-				if (resize>resize || resize>VMASK) {
-					error("not enough memory: "+resize,s0-1);
-				}
-				if (resize>di32.length) {
-					let newlen=resize*2;
-					let tmp=new Int32Array(newlen);
-					for (let i=di32.length;i<newlen;i++) {tmp[i]=0;}
-					tmp.set(di32);
-					di32=tmp;
-					df32=new Float32Array(di32.buffer);
-				}
-				// Fill inputs and fields.
-				let dpos0=dpos++; // next
-				dpos++; // in stop
-				// Pack inputs if they're non contants.
-				for (let p=0;p<params;p++) {
-					if (iscon[p]) {continue;}
-					let in0=dpos++,ppos=-1;
-					for (let prm of param[p]) {
-						let pt=prm.type;
-						if (pt===OP) {
-							let val=prm.val<<VBITS;
-							if (ppos>=0) {di32[ppos]|=val;}
-							else {di32[dpos++]=val;}
-							ppos=-1;
-						} else if (pt===CON) {
-							ppos=dpos;
-							di32[dpos++]=1;
-							df32[dpos++]=prm.val;
-						} else {
-							ppos=dpos;
-							di32[dpos++]=prm.val;
-						}
-					}
-					di32[in0]=dpos; // src stop
-					di32[dpos++]=p+1+(type!==EXPR); // dst
-				}
-				di32[dpos0+1]=dpos; // in stop
-				di32[dpos++]=type; // type
-				// Allocate state values and fill in constants.
-				let dpos1=dpos+size+1;
-				if (dpos1>resize || dpos1>VMASK) {
-					error("out of bounds: "+dpos1+" > "+resize,s0-1);
-				}
-				for (let p=0;p<params;p++) {
-					if (!iscon[p]) {continue;}
-					let prm=param[p];
-					let off=dpos+p+(type!==EXPR),len=prm.length;
-					if (type===TBL && p===5) {
-						for (let i=0;i<len;i++) {df32[off+i]=prm[i].val;}
-					} else if ((type===DEL && p>2) || (type===NOI && p>2)) {
-						di32[off]=prm[0].val;
-					} else {
-						df32[off]=prm[0].val;
-					}
-				}
-				// Map names to addresses for ease of use.
-				this.namemap[name]=dpos0;
-				this.namemap[name+".type"]=dpos-1;
-				this.namemap[name+".out"]=dpos;
-				for (let p=0;p<params;p++) {
-					let pstr=node.params[p];
-					let off=dpos+p+(type!==EXPR);
-					if (off===dpos) {pstr="out";}
-					if (type>=OSC0 && type<=OSC1 && p===4) {pstr="acc";}
-					if (type===ENV && p===4) {pstr="time";}
-					if (type===NOI && p>1) {pstr=["acc","inc"][p-2];}
-					if (type===DEL && p>2) {pstr=["pos","len"][p-3];}
-					if (!pstr.trim()) {pstr="p"+p;}
-					this.namemap[name+"."+pstr]=off;
-				}
-				dpos=dpos1;
-				di32[dpos0]=dpos; // next
-				node=null;
-			}
-			naddr[tval]=dpos;
-			nid=tval;
-			name=seqstr.substring(s0,s1);
-		}
-		// Find any undefined nodes.
-		for (let i=0;i<nodes;i++) {
-			let a=-naddr[i];
-			if (a>0) {error("undefined node",a-1,ndecl[i]+1);}
-		}
-		// Convert node numbers to output addresses.
-		let maxh=0;
-		for (let d=0;d<dpos;) {
-			let next=di32[d++],istop=di32[d++];
-			while (d<istop) {
-				let sstop=di32[d++];
-				if (maxh<sstop-d) {maxh=sstop-d;}
-				while (d<sstop) {
-					let d0=d++,tmp=di32[d0];
-					let op=tmp&~VMASK,src=(tmp&VMASK)>>>0;
-					if (src>PMASK) {
-						tmp=naddr[(src>>>PBITS)-1];
-						src=(src&PMASK)+di32[tmp+1];
-					} else if (src===1) {
-						src=d++;
-					}
-					di32[d0]=op|src;
-				}
-				di32[d++]+=istop;
-			}
-			d=next;
-		}
-		// Resize to dpos + stack.
-		di32=di32.slice(0,dpos);
-		this.stack=new Float64Array(maxh);
-		this.di32=di32;
-		this.df32=new Float32Array(di32.buffer);
-		this.orig=di32.slice();
-	}
-
-
-	// ----------------------------------------
-	// Generator
-
-
-	biquadcoefs(n,type,rate,bw,gain) {
-		let b0,b1,b2;
-		let a0,a1,a2;
-		let v  =gain;
-		let ang=2*Math.PI*rate;
-		let sn =Math.sin(ang);
-		let cs =Math.cos(ang);
-		let q  =0.5/Math.sinh(Math.log(2)*0.5*bw*ang/sn);
-		let a  =sn/(2*q);
-		let vr =2*Math.sqrt(v)*a;
-		if (type===LPF) {
-			b1=(1-cs)*v;
-			b2=0.5*b1;
-			b0=b2;
-			a0=1+a;
-			a1=-2*cs;
-			a2=1-a;
-		} else if (type===HPF) {
-			b1=(-1-cs)*v;
-			b2=-0.5*b1;
-			b0=b2;
-			a0=1+a;
-			a1=-2*cs;
-			a2=1-a;
-		} else if (type===BPF) {
-			b1=0;
-			b2=-a*v;
-			b0=-b2;
-			a0=1+a;
-			a1=-2*cs;
-			a2=1-a;
-		} else if (type===NPF) {
-			b1=-2*cs*v;
-			b2=v;
-			b0=v;
-			a0=1+a;
-			a1=-2*cs;
-			a2=1-a;
-		} else if (type===APF) {
-			b1=-2*cs*v;
-			b2=(1+a)*v;
-			b0=(1-a)*v;
-			a0=b2;
-			a1=b1;
-			a2=1-a;
-		} else if (type===PKF) {
-			b0=1+a*v;
-			b1=-2*cs;
-			b2=1-a*v;
-			a0=1+a/v;
-			a1=-2*cs;
-			a2=1-a/v;
-		} else if (type===LSF) {
-			b0=v*((v+1)-(v-1)*cs+vr);
-			b1=2*v*((v-1)-(v+1)*cs);
-			b2=v*((v+1)-(v-1)*cs-vr);
-			a0=(v+1)+(v-1)*cs+vr;
-			a1=-2*((v-1)+(v+1)*cs);
-			a2=(v+1)+(v-1)*cs-vr;
-		} else if (type===HSF) {
-			b0=v*((v+1)+(v-1)*cs+vr);
-			b1=-2*v*((v-1)+(v+1)*cs);
-			b2=v*((v+1)+(v-1)*cs-vr);
-			a0=(v+1)-(v-1)*cs+vr;
-			a1=2*((v-1)-(v+1)*cs);
-			a2=(v+1)-(v-1)*cs-vr;
-		} else {
-			throw "Biquad type not recognized: "+type;
-		}
-		let df32=this.df32;
-		df32[n+10]=b0/a0;
-		df32[n+11]=b1/a0;
-		df32[n+12]=b2/a0;
-		df32[n+13]=a1/a0;
-		df32[n+14]=a2/a0;
-	}
-
-
-	next() {
-		let dst=[0];
-		this.fill(dst);
-		return dst[0];
-	}
-
-
-	fill(snd,fstart,flen) {
-		// Fills a sound or array with the effect's output.
-		let snddata=snd;
-		let sndlen =snd.length;
-		let sndfreq=44100;
-		if (sndlen===undefined) {
-			snddata=snd.data;
-			sndlen =snd.len;
-			sndfreq=snd.freq;
-		}
-		if (fstart===undefined) {fstart=0;}
-		if (flen===undefined) {flen=sndlen;}
-		if (fstart+flen<sndlen) {sndlen=fstart+flen;}
-		let sndrate=1/sndfreq;
-		function fmod(x,mod) {
-			x=(x<0 || x>=mod)?x%mod:x;
-			return x<0?x+mod:x;
-		}
-		for (let sndpos=fstart;sndpos<sndlen;sndpos++) {
-			let di32=this.di32,df32=this.df32;
-			let stack=this.stack;
-			let n=0,nstop=di32.length;
-			let out=0;
-			// Loop through each node.
-			while (n<nstop) {
-				let next=di32[n++],istop=di32[n++];
-				// Loop through each input.
-				while (n<istop) {
-					let sstop=di32[n++],s=0;
-					// Loop through each source.
-					// Process the RPN expression. Memory IO is expensive so try to minimize it.
-					// The first element will always be [x], ~[x], or floor([x]).
-					let tmp=di32[n++],op=tmp>>>VBITS,src=(tmp&VMASK)>>>0;
-					n+=n===src;
-					let val=df32[src];
-					switch (op) {
-						case 1: val=-val;break;
-						case 2: val=Math.floor(val);break;
-					}
-					while (n<sstop) {
-						tmp=di32[n++];op=tmp>>>VBITS;src=(tmp&VMASK)>>>0;
-						let x=val;
-						if (src) {n+=n===src;x=df32[src];if (op<3) {stack[s++]=val;}}
-						else if (op>2) {val=stack[--s];}
-						switch (op) {
-							case 0 : val= x;break;
-							case 1 : val=-x;break;
-							case 2 : val=Math.floor(x);break;
-							case 3 : val+=x;break;
-							case 4 : val-=x;break;
-							case 5 : val*=x;break;
-							case 6 : val%=x;break;
-							case 7 : val/=x;break;
-							case 8 : val=Math.pow(val,x);break;
-							case 9 : val=val<x?val:x;break;
-							case 10: val=val>x?val:x;break;
-						}
-					}
-					// Set a value in the node.
-					df32[di32[n++]]=val;
-				}
-				let type=di32[n++];
-				if (type===EXPR) {
-					out=df32[n];
-				} else if (type===ENV) {
-					// Attack, sustain, release.
-					let atk=df32[n+1];
-					let sus=df32[n+2],s1=atk+sus;
-					let rel=df32[n+3],r1=rel+s1;
-					let t  =df32[n+5];
-					out=df32[n+4];
-					df32[n+5]=t+sndrate;
-					// Want: e^decay=eps, a+b*e^(decay*0)=1, a+b*e^(decay*1)=0
-					// eps=0.01, decay=ln(eps), b=1/(1-eps), a=1-b
-					const decay=-4.605170186,b=1.010101010,a=-0.010101010;
-					if      (t>=r1) {out=0;}
-					else if (t>=s1) {out*=a+b*Math.exp(decay*(t-s1)/rel);}
-					else if (t<atk) {out*=t/atk;}
-				} else if (type>=OSC0 && type<=OSC1) {
-					// Oscillators.
-					let freq =df32[n+1];
-					let phase=df32[n+2];
-					let hi   =df32[n+3];
-					let lo   =df32[n+4];
-					let acc  =df32[n+5];
-					let mod  =type!==TBL?1:df32[next-2];
-					let u=fmod(acc+phase,mod);
-					df32[n+5]=fmod(acc+freq*sndrate,mod);
-					if      (type===TRI) {out=(u<0.5?u:1-u)*2;}
-					else if (type===PLS) {out=u<df32[n+6]?0:1;}
-					else if (type===SAW) {out=u;}
-					else if (type===SIN) {out=Math.sin(u*6.283185307)*0.5+0.5;}
-					else if (type===SQR) {out=u<0.5?0:1;}
-					else if (type===TBL) {
-						// Binary search to find what points we're between.
-						let l=n+6,h=next-4;
-						while (l<h) {let m=l+(((h-l+2)>>>2)<<1);if (df32[m]>u) {h=m-2;} else {l=m;}}
-						// Interpolate between the points.
-						let x=df32[l],y=df32[l+1];
-						out=y+(df32[l+3]-y)*((u-x)/(df32[l+2]-x));
-					}
-					out=out*(hi-lo)+lo;
-				} else if (type===NOI) {
-					// Noise.
-					let hi =df32[n+1];
-					let lo =df32[n+2];
-					let inc=di32[n+4];
-					let val=di32[n+3]+inc;
-					di32[n+3]=val;
-					val+=val<<16;val^=val>>>12;
-					val+=val<< 2;val^=val>>>11;
-					val+=val<< 3;val^=val>>>10;
-					val+=val<< 5;val^=val>>> 8;
-					val+=val<<14;val^=val>>>11;
-					out=((val>>>0)/4294967295)*(hi-lo)+lo;
-				} else if (type===DEL) {
-					// Delay.
-					let del=df32[n+1];
-					let max=df32[n+2];
-					let sig=df32[n+3];
-					let pos=di32[n+4];
-					let len=next-n-5;
-					if (++pos>=len) {pos=0;}
-					del=del<max?del:max;
-					del=del>0?del*sndfreq:0;
-					// Allpass the delayed output.
-					/*let i=del>>>0;
-					let f=del-i;
-					let ap=(1-f)/(1+f);
-					i=pos-i;i=i<0?i+len:i;
-					out=ap*(sig-df32[n])+df32[n+5+i];*/
-					// Interpolate the delayed output.
-					let i=del>>>0;
-					let f=del-i;
-					i=pos-i;i=i<0?i+len:i;
-					let j=i-1+(i<1?len:0);
-					out=df32[n+5+i]*(1-f)+df32[n+5+j]*f;
-					// Add the latest input.
-					di32[n+4]=pos;
-					df32[n+5+pos]=sig;
-				} else if (type>=FIL0 && type<=FIL1) {
-					// Biquad filters.
-					let freq=df32[n+1],bw=df32[n+2],gain=df32[n+3];
-					if (df32[n+5]!==freq || df32[n+6]!==bw || df32[n+7]!==gain) {
-						df32[n+5]=freq;df32[n+6]=bw;df32[n+7]=gain;
-						this.biquadcoefs(n,type,freq/sndfreq,bw,gain);
-					}
-					// Process the input. Direct form 2 transposed.
-					let x=df32[n+4];
-					out=df32[n+10]*x+df32[n+8];
-					df32[n+8]=df32[n+11]*x-df32[n+13]*out+df32[n+9];
-					df32[n+9]=df32[n+12]*x-df32[n+14]*out;
-				}
-				out=isNaN(out)?0:out;
-				df32[n]=out;
-				n=next;
-			}
-			snddata[sndpos]=out;
-		}
-	}
-
-
-	// ----------------------------------------
-	// Default Sounds
-
-
-	static deflib={
-		"explosion1":"#vol: 5 #freq: 300 #time: 2 #u: #freq #freq 1000 + / #noi: NOISE #lpf: LPF F #freq B 1 G 1 #u - I #noi #bpf: BPF F #freq B 2 G #u I #noi #del: DEL T 0.15 #u * 0.75 + M 0.9 I 0.5 #u * 0.9 - #sig * #sig: #del #lpf #bpf #out: ENV A 0.01 R #time 0.01 - I #sig #vol *",
-		"explosion2":"#vol: 9 #freq: 100 #time: 2 #u: #freq #freq 1000 + / #noi: NOISE #lpf: LPF F #freq B 1 G 1 #u - I #noi #bpf: BPF F #freq B 2 G #u I #noi #del: DEL T 0.15 #u * 0.75 + M 0.9 I 0.5 #u * 0.9 - #sig * #sig: #del #lpf #bpf #out: ENV A 0.01 R #time 0.01 - I #sig #vol *",
-		"gunshot1":"#vol: 5 #freq: 500 #time: .25 #u: #freq #freq 1000 + / #noi: NOISE #lpf: LPF F #freq B 1 G 1 #u - I #noi #bpf: BPF F #freq B 2 G #u I #noi #del: DEL T 0.15 #u * 0.75 + M 0.9 I 0.5 #u * 0.9 - #sig * #sig: #del #lpf #bpf #out: ENV A 0.01 R #time 0.01 - I #sig #vol *",
-		"gunshot2":"#vol: 1 #freq: 1000 #time: .25 #u: #freq #freq 1000 + / #noi: NOISE #lpf: LPF F #freq B 1 G 1 #u - I #noi #bpf: BPF F #freq B 2 G #u I #noi #del: DEL T 0.15 #u * 0.75 + M 0.9 I 0.5 #u * 0.9 - #sig * #sig: #del #lpf #bpf #out: ENV A 0.01 R #time 0.01 - I #sig #vol *",
-		"missile1":"#noi1: NOISE H 1000 #noi2: #noi1 1 < -1 > #freq: TRI F 20 H 1000 L 100 #sigl: LPF F #freq I #noi2 B 1 #sigb: BPF F #freq I #noi2 B 2 #out: ENV A .015 R .985 I #sigl #sigb",
-		"electricity":"#freq: 159 #saw0: SAW F #freq #saw1: SAW F #freq 1.002 * #sig: LPF F 3000 I #saw0 #saw1 + 0.5 < -0.5 > #out: ENV S 2 I #sig",
-		"laser":"#vol: 1 #freq: 10000 #time: .25 #t: SAW F 1 #time / L 0 H #time #del1: DEL T #t .01 * M .5 I #sig -.35 * #del2: DEL T #t .10 * M .5 I #sig -.28 * #del3: DEL T #t .20 * M .5 I #sig -.21 * #del4: DEL T #t .60 * M .5 I #sig -.13 * #osc: SIN F #freq H 0.7 #sig: #osc #del1 #del2 #del3 #del4 #out: ENV A 0.01 R #time .01 - I #sig #vol *",
-		"thud":"#vol: 10 #freq: 80 #time: .2 #noi: NOISE #bpf1: BPF F #freq B 2 I #noi #bpf2: BPF F #freq B 2 I #bpf1 #sig: #bpf2 #del #del: DEL T 0.003 I #bpf2 0.9 * #out: ENV R #time I #sig #vol *",
-		"marble":"#vol: .05 #freq: 7000 #time: .02 #noi: NOISE #bpf1: BPF F #freq B 2 I #noi #bpf2: BPF F #freq B 2 I #bpf1 #sig: #bpf2 #del #del: DEL T 0.003 I #bpf2 0.9 * #out: ENV R #time I #sig #vol *",
-		// UI
-		"uiinc":"#vol: .05 #freq: 1500 #time: 0.1 #osc1: NOISE H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 S #time .01 - .5 * R #time .01 - .5 * I #bpf #vol *",
-		"uidec":"#vol: .05 #freq: 1000 #time: 0.1 #osc1: NOISE H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 S #time .01 - .5 * R #time .01 - .5 * I #bpf #vol *",
-		"uiconf":"#vol: .05 #freq: 4000 #time: 1.0 #osc1: NOISE H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 R #time .01 - I #bpf #vol *",
-		"uierr":"#vol: .1 #freq: 400 #time: 0.5 #osc1: NOISE H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 R #time .01 - I #bpf #vol *",
-		"uiclick":"#vol: .1 #freq: 180 #time: 0.1 #osc1: NOISE H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 R #time .01 - I #bpf #vol *",
-		// String
-		"string":"#vol: 1 #freq: 82 #time: 3 #slide: 0.5 #rate: 1 #freq / #dec: 0.01 #rate #time / ^ #sig1: NOISE 3 #sig: ENV A 0 S #rate R 0 I #sig1 #val: #sig #del + #val - #slide * #val + #del: DEL M 0.1 T #rate I #val #dec * #out: ENV A 0.01 S #time 0.11 - R 0.1 I #val -1 > 1 < #vol *",
-		"bell":"#vol: 1 #freq: 120 #time: 3 #sin1: SIN F #freq 1.00 * H 0.500 #env1: ENV R #time 1 / I #sin1 #sin2: SIN F #freq 2.25 * H 0.250 #env2: ENV R #time 2 / I #sin2 #sin3: SIN F #freq 3.93 * H 0.125 #env3: ENV R #time 3 / I #sin3 #sin4: SIN F #freq 8.89 * H 0.125 #env4: ENV R #time 4 / I #sin4 #out: #env1 #env2 + #env3 + #env4 + #vol *",
-		// Percussion
-		"hihat":"#vol: 0.2 #freq: 7000 #time: 0.1 #sig: NOISE H 0.7 #vol * #hpf: HPF F #freq I #sig #bpf: BPF F #freq 1.4 * I #sig #out: ENV A 0.005 R #time 0.005 - I #hpf #bpf",
-		"kick" :"#vol: 0.3 #freq: 80 #time: 0.2 #f: SAW F 1 #time / L #freq H #freq .25 * #sig1: NOISE H 8 #sig2: TRI F #f H 1.8 #lpf: LPF F #f B 1.75 I #sig1 #sig2 #out: ENV A 0.005 R #time 0.005 - I #lpf #vol *",
-		"snare":"#vol: 0.1 #freq: 200 #time: 0.2 #f: SAW F 1 #time / L #freq H #freq .5 * #sig1: NOISE H 1 #sig2: TRI F #f .5 * H 1 #hpf: HPF F #f I #sig1 #sig2 #lpf: LPF F 10000 I #hpf #out: ENV A 0.005 R #time 0.005 - I #lpf #vol *",
-		// Wind
-		"flute":"#vol: 1 #freq: 200 #time: 2.0 #noi: NOISE #nenv: ENV S #time .5 * I #noi #lpf: LPF F #freq B 2 I #nenv #sig: #del -.95 * #lpf #del: DEL T .5 #freq / M .2 I #sig #out: #sig",
-		"tuba" :"#vol: 1 #freq: 300 #time: 2.0 #noi: NOISE #nenv: ENV R #time I #noi #lpf: LPF F #freq I #nenv #sig: #del .95 * #lpf #del: DEL T .02 M .2 I #sig #out: #sig"
-	};
-
-
-	static defload(name,vol,freq,time) {
-		let str=AudioSFX.deflib[name];
-		if (str===undefined) {throw "unknown effect: "+name;}
-		let sfx=new AudioSFX(str);
-		if (vol !==undefined) {sfx.setf("#vol.out" ,vol );}
-		if (freq!==undefined) {sfx.setf("#freq.out",freq);}
-		if (time!==undefined) {sfx.setf("#time.out",time);}
-		return sfx;
-	}
-
-
-	static defsnd(name,vol,freq,time) {
-		let sfx=AudioSFX.defload(name,vol,freq,time);
-		let silence=time??Infinity;
-		return sfx.tosound(time,silence);
-	}
-
-
-	static defplay(name,vol,freq,time) {
-		AudioSFX.defsnd(name,vol,freq,time).play();
 	}
 
 }
@@ -1395,12 +596,16 @@ class AudioInstance {
 }
 
 
+const CON=0,VAR=1,OP=2,UNARY=OP+3;
+const EXP=0,ENV=1,SQR=2,PLS=3,TRI=4,SAW=5,SIN=6,NOI=7,DEL=8;
+const LPF=9,HPF=10,BPF=11,NPF=12,APF=13,PKF=14,LSF=15,HSF=16;
+
+
 export class Audio {
 
 	static Sound=AudioSound;
-	static SFX=AudioSFX;
 	static Instance=AudioInstance;
-	// The default context used for audio functions.
+	// The default context s for audio functions.
 	static def=null;
 
 
@@ -1486,6 +691,479 @@ export class Audio {
 			inst=next;
 		}
 		return true;
+	}
+
+
+	// ----------------------------------------
+	// Sound Effect Parser
+	//
+	// Node names begin with a # symbol. The final node is used as the output.
+	// Parameters are single letters, ex: F for frequency.
+	// Combine inputs with reverse polish notation. Ex: #X 2 * #Y 3 / -
+	//
+	// Node Types:
+	//
+	// EXP
+	//      Expression (default type).
+	// ENV
+	//      Envelope
+	//      [A]ttack, [S]ustain, [D]ecay, [R]elease, [I]nput
+	// TRI SAW SIN SQR PLS
+	//      Oscillators
+	//      [F]req, [P]hase, [H]igh, [L]ow, [W]idth
+	// NOI
+	//      White noise.
+	//      [H]igh, [L]ow
+	// DEL
+	//      Delay filter.
+	//      [T]ime, [I]nput
+	// LPF HPF BPF NPF APF PKF LSF HSF
+	//      Biquad filters: lowpass, highpass, etc. Amplitude is linear gain.
+	//      [F]req, [B]andwidth, [A]mplitude, [I]nput
+	// #PLAYFREQ
+	//      Constant value with the sound frequency, usually 44100hz.
+	//
+	// Operators:
+	//
+	// ~  Negative
+	// _  Floor
+	// |  Absolute value
+	// +  Add
+	// -  Subtract
+	// *  Multiply
+	// /  Divide
+	// %  Remainder
+	// ^  Exponent
+	// <  Minimum
+	// >  Maximum
+	// @  Value at time. Use with delay filter.
+
+
+	static _calcbiquadcoefs(st,type,rate,bw,amp) {
+		let v=type>=PKF?Math.sqrt(amp):amp,ang=2*Math.PI*rate;
+		let cs=Math.cos(ang),sn=Math.sin(ang);
+		let a=sn*Math.sinh(0.346573590280*bw*ang/sn); // ln(2)/2
+		let ac=1,a1=-2*cs;
+		let bc=0,b1,b=0;
+		if (type===LPF) {
+			b1=(1-cs)*v;
+			bc=0.5*b1;
+		} else if (type===HPF) {
+			b1=(-1-cs)*v;
+			bc=-0.5*b1;
+		} else if (type===BPF) {
+			b1=0;
+			b=a*v;
+		} else if (type===NPF) {
+			b1=a1*v;
+			bc=v;
+		} else if (type===APF) {
+			bc=v;b=-a*v;
+			b1=a1*v;
+		} else if (type===PKF) {
+			bc=1;b=a*v;
+			b1=a1;a/=v;
+		} else if (type<=HSF) {
+			let x=v+1,y=v-1,m=-2;
+			if (type===LSF) {cs=-cs;m=2;}
+			ac=(x-y*cs)  ;a*=2*Math.sqrt(v);
+			bc=(x+y*cs)*v;b=a*v;
+			b1=(x*cs+y)*m*v;
+			a1=(x*cs-y)*m;
+		}
+		let a0=ac+a,a2=ac-a;
+		let b0=bc+b,b2=bc-b;
+		st[5]=a1/a0;
+		st[6]=a2/a0;
+		st[7]=b0/a0;
+		st[8]=b1/a0;
+		st[9]=b2/a0;
+	}
+
+
+	static _nodeval(node,t,sndfreq) {
+		// Get the node value at time t.
+		let type=node.type;
+		if (type===DEL) {
+			// Interpolate the delayed output.
+			t*=sndfreq;
+			t=t>0?t:0;
+			let buf=node.buf;
+			let idx=buf.length-1,i=t>>>0,f=t-i;
+			if (t<=idx && i<=idx) {
+				i=idx-i;
+				let n0=i>0?buf[i-1]:0;
+				return buf[i]*(1-f)+n0*f;
+			}
+			return 0;
+		}
+		throw `invalid @ target ${node.type}`;
+	}
+
+
+	static SFX(script,sndtime=10,sndsilence=0.1,sndfreq=44100) {
+		// Node type definitions.
+		let oscstate=[100,0,NaN,NaN,0.5],filstate=[100,1,1,0,1];
+		let typearr=[
+			{str:"exp",id:EXP,param:""     ,state:[]},
+			{str:"env",id:ENV,param:"asdri",state:[0,0,0,0,1]},
+			{str:"tri",id:TRI,param:"fphl" ,state:oscstate},
+			{str:"pls",id:PLS,param:"fphlw",state:oscstate},
+			{str:"saw",id:SAW,param:"fphl" ,state:oscstate},
+			{str:"sin",id:SIN,param:"fphl" ,state:oscstate},
+			{str:"sqr",id:SQR,param:"fphl" ,state:oscstate},
+			{str:"noi",id:NOI,param:"hl"   ,state:[NaN,NaN]},
+			{str:"del",id:DEL,param:"ti "  ,state:[]},
+			{str:"lpf",id:LPF,param:"fbai" ,state:filstate},
+			{str:"hpf",id:HPF,param:"fbai" ,state:filstate},
+			{str:"bpf",id:BPF,param:"fbai" ,state:filstate},
+			{str:"npf",id:NPF,param:"fbai" ,state:filstate},
+			{str:"apf",id:APF,param:"fbai" ,state:filstate},
+			{str:"pkf",id:PKF,param:"fbai" ,state:filstate},
+			{str:"lsf",id:LSF,param:"fbai" ,state:filstate},
+			{str:"hsf",id:HSF,param:"fbai" ,state:filstate}
+		];
+		let special=(new Array(128)).fill(0);
+		for (let i=0;i<12;i++) {special["~_|+-*%/^<>@".charCodeAt(i)]=OP+i;}
+		// Hash the string to vary our noise.
+		let hash=1;
+		function addhash(val) {
+			hash+=val;
+			return Math.imul(hash^(hash>>>17),0x7eccc553)>>>0;
+		}
+		let defines=`#PLAYFREQ: ${sndfreq}\n`;
+		let deflen=defines.length;
+		script=defines+script;
+		// Sanitize the script from whitespace and comments.
+		let scriptlen=script.length;
+		let sanchr=(new Array(scriptlen*2+1)).fill(0);
+		let sanmap=(new Array(scriptlen*2+1)).fill(-1);
+		let sanlen=0,eoc=0,next=scriptlen;
+		for (let i=0;i<scriptlen;i++) {
+			let c=script.charCodeAt(i);
+			if (eoc) {eoc=c===eoc?0:eoc;}
+			else if (c===34) {eoc=34;} // ""
+			else if (c===39) {eoc=10;} // '\n
+			else if (c>32) {
+				// pad if not :
+				if (c!==58) {sanlen+=next<i;next=i+1;}
+				sanmap[sanlen]=i;
+				sanchr[sanlen++]=(c>64 && c<91)?c+32:c;
+			}
+			addhash(c);
+		}
+		function error(msg,s0) {
+			let i0=sanmap[s0],i1=i0;
+			for (let i=s0;i<sanlen && sanchr[i];i++) {i1=sanmap[i];}
+			let line=1,start=0;
+			for (let i=0;i<i0;i++) {if (script.charCodeAt(i)===10) {line++;start=i+1;}}
+			let text="",high="";
+			let j0=i0-16;j0=j0>start?j0:start;
+			let j1=i1+16;j1=j1<scriptlen?j1:scriptlen;
+			for (let i=j0;i<j1;i++) {
+				let c=script.charCodeAt(i);
+				if (i>i1 && c===10) {break;}
+				text+=c<32?" ":script[i];
+				high+=(i>=i0 && i<=i1)?"^":" ";
+			}
+			throw `Error: ${msg}\nLine : ${line}\nText : ${text}\n       ${high}`;
+		}
+		const getval=Audio._nodeval;
+		// Parse the sanitized script.
+		let nodearr=[],nodes=0;
+		let node=null,param=0;
+		let s1=-1,height,maxstack=0;
+		while (++s1<sanlen) {
+			if (deflen===s1) {node=null;}
+			let s0=s1++,c=sanchr[s0];
+			while (sanchr[s1]) {s1++;}
+			let len=s1-s0;
+			let spec=(len===1 && c<128)?special[c]:0;
+			let val=null,valtype=-1;
+			if (param<0) {
+				// Node type. If we can't identify it, default to EXP.
+				let type;s1=s0-1;
+				for (let id=typearr.length-1;id>=0;id--) {
+					type=typearr[id];
+					let ts=type.str,i=0,l=ts.length;
+					while (i<l && sanchr[s0+i]===ts.charCodeAt(i)) {i++;}
+					if (i===l && i===len) {s1=s0+len;break;}
+				}
+				node.type=type.id;
+				param=height=0;
+				for (let i=97;i<123;i++) {special[i]=0;}
+				let p=type.param;
+				for (let i=0;i<p.length;i++) {special[p.charCodeAt(i)]=-i-1;}
+			} else if (c===35) {
+				// Node definition or declaration.
+				let i=0,n;
+				for (;i<nodes;i++) {
+					n=nodearr[i];
+					let d,j=s0,k=n.ref;
+					do {c=sanchr[++j];d=sanchr[++k];} while (c && c===d);
+					if ((!c || c===58) && (!d || d===58)) {break;}
+				}
+				if (i>=nodes) {
+					n={
+						type:0,
+						value:0,
+						inputs:5,
+						input:(new Array(5)).fill(null),
+						state:(new Array(12)).fill(0),
+						buf:[],
+						ref:s0,
+						iscon:1
+					};
+					nodearr.push(n);
+					nodes++;
+				}
+				if (sanchr[s1-1]===58) {
+					param=-1;
+					node=n;
+					if (!n.iscon--) {error("Node already defined",s0);}
+					n.ref=s0;
+					// Sort by definition order.
+					while (i+1<nodes) {nodearr[i]=nodearr[i+1];i++;}
+					nodearr[i]=n;
+				} else {
+					val=n;
+					valtype=VAR;
+				}
+			} else if (spec<0) {
+				// Parameter
+				param=-spec-1;
+				height=0;
+			} else if (spec>0) {
+				// Operator
+				valtype=spec;
+				height-=valtype>=UNARY;
+			} else if (node!==null) {
+				// Parse numbers in format: [+-]\d*(\.\d*)?
+				let neg=c,d=1;
+				let num=0,den=1;
+				if (c===45 || c===43) {s0++;}
+				while ((c=sanchr[s0]-48)>=0 && c<=9) {d=0;s0++;num=num*10+c;}
+				if (c===-2) {s0++;}
+				while ((c=sanchr[s0]-48)>=0 && c<=9) {d=0;s0++;den/=10;num+=c*den;}
+				if (s0<s1 || d) {error("Unexpected token",s0);}
+				val=neg===45?-num:num;
+				valtype=CON;
+			}
+			if (node===null) {error("First token not node declaration",0);}
+			// Add a value or operator to the input stack.
+			if (valtype>=0) {
+				if (!height) {node.input[param]=[];}
+				let p=node.input[param];
+				p.push(valtype);
+				if (valtype<OP) {p.push(val);height++;}
+				if (height<1) {error("Too many operators",s0);}
+				maxstack=maxstack>height?maxstack:height;
+			}
+		}
+		// Finish setting up node states.
+		for (node of nodearr) {
+			if (node.iscon) {error("Undefined node",node.ref);}
+			let type=node.type;
+			let s=node.state,ts=typearr[type].state;
+			let inp=node.input;
+			for (let j=0;j<ts.length;j++) {s[j]=ts[j];}
+			if (type>=SQR && type<=NOI) {
+				let h=type===NOI?0:2,l=h+1;
+				if (inp[h]===null && inp[l]===null) {s[h]=1;s[l]=-1;}
+			}
+			if (type===NOI) {
+				s[2]=addhash(node.ref);
+				s[3]=addhash(1)|1;
+			} else if (type===ENV && inp[3]!==null) {
+				if (inp[2]!==null) {error("Decay and release can't be defined",node.ref);}
+				inp[2]=inp[3];inp[3]=null;s[3]=1;
+			}
+		}
+		let vheap=new Array(maxstack);
+		let nheap=new Array(maxstack);
+		// Cap the sound effect length.
+		let m=sndtime*sndfreq;let maxlen=m>0?(m<0x3fffffff?~~m:0x3fffffff):0;
+		m= sndsilence*sndfreq;let sillen=(m>0 && m<maxlen)?~~m:maxlen;
+		let snd=new AudioSound(sndfreq,0);
+		let sndlen=0,sndstop=maxlen,silpos=0;
+		let data,note=0,silthres=1e-5;
+		// Fill until max time or silence.
+		for (let sndidx=0;sndidx<sndstop;sndidx++) {
+			// Generate the next note.
+			let nidx=0;
+			for (let ni=0;ni<nodes;ni++) {
+				node=nodearr[ni];
+				// Process polish-notation input stack for each parameter.
+				// Remove inputs that turn out to be constant expressions.
+				let inarr=node.input,s=node.state;
+				let inputs=node.inputs,sidx=inputs;
+				for (let i=0;i<inputs;i++) {
+					let oparr=inarr[i];
+					if (oparr===null) {continue;}
+					sidx=sidx<i?sidx:i;
+					let oplen=oparr.length,h=0,iscon=1;
+					let v=0,n=null;
+					for (let j=0;j<oplen;) {
+						let op=oparr[j++];
+						if (op<OP) {
+							// New constant or node value.
+							nheap[h  ]=n;
+							vheap[h++]=v;
+							let x=oparr[j++];
+							if (op===CON) {v=x;n=null;}
+							else {n=x;v=n.value;iscon&=n.iscon;}
+						} else if (op<UNARY) {
+							if      (op===2) {v=-v;}
+							else if (op===3) {v=Math.floor(v);}
+							else if (op===4) {v=Math.abs(v);}
+						} else {
+							// Binary
+							let x=v;
+							n=nheap[--h];
+							v=vheap[  h];
+							if      (op=== 5) {v+=x;}
+							else if (op=== 6) {v-=x;}
+							else if (op=== 7) {v*=x;}
+							else if (op=== 8) {v%=x;}
+							else if (op=== 9) {v/=x;}
+							else if (op===10) {v=Math.pow(v,x);}
+							else if (op===11) {v=v<x?v:x;}
+							else if (op===12) {v=v>x?v:x;}
+							else if (op===13) {v=getval(n,x,sndfreq);}
+						}
+					}
+					if (iscon) {inarr[i]=null;}
+					while (h) {v+=vheap[--h];}
+					s[i]=v;
+				}
+				let type=node.type,iscon=0;
+				if (type===EXP) {
+					note=s[0];
+					iscon=sidx>=inputs;
+				} else if (type===ENV) {
+					// Attack, Sustain, Release
+					// Want: e^decay=eps, a+b*e^(decay*0)=1, a+b*e^(decay*1)=0
+					// eps=0.01, decay=ln(eps), b=1/(1-eps), a=1-b
+					const decay=-4.605170186,b=1.010101010,a=-0.010101010;
+					let atk=s[0]>0?s[0]:0,sus=atk+(s[1]>0?s[1]:0);
+					let r  =s[2]>0?s[2]:0,rel=sus+r,exp=s[3],t=s[5];
+					note=s[4];
+					s[5]=t+1/sndfreq;
+					if      (t>=rel) {note=0;iscon=sidx>2;}
+					else if (t> sus) {t=(t-sus)/r;note*=exp?a+b*Math.exp(decay*t):(1-t);}
+					else if (t< atk) {note*=t/atk;}
+				} else if (type<=SIN) {
+					// Oscillators
+					let freq=s[0],phase=s[1],hi=s[2],lo=s[3],acc=s[5];
+					let u=acc+phase;u-=Math.floor(u);
+					acc+=freq/sndfreq;s[5]=acc-Math.floor(acc);
+					if      (type===SQR) {u=u> 0.5?1:0;}
+					else if (type===PLS) {u=u>s[4]?1:0;}
+					else if (type===TRI) {u=(u>0.5?1-u:u)*2;}
+					else if (type===SIN) {u=(Math.sin(u*6.283185307)+1)*0.5;}
+					lo=lo===lo?lo:-hi;
+					hi=hi===hi?hi:-lo;
+					note=(1-u)*lo+u*hi;
+				} else if (type===NOI) {
+					// Noise
+					let hi=s[0],lo=s[1],val=s[2],inc=s[3];
+					s[2]=(val+inc)>>>0;
+					val+=val<<16;val^=val>>>12;
+					val+=val<< 2;val^=val>>>11;
+					val+=val<< 3;val^=val>>>10;
+					val+=val<< 5;val^=val>>> 8;
+					val+=val<<14;val^=val>>>11;
+					lo=lo===lo?lo:-hi;
+					hi=hi===hi?hi:-lo;
+					note=((val>>>0)/4294967295)*(hi-lo)+lo;
+				} else if (type===DEL) {
+					// Delay Filter
+					node.buf.push(s[1]);
+					note=getval(node,s[0],sndfreq);
+				} else if (type<=HSF) {
+					// Biquad Filter
+					// If inputs become constant, process the coefs once more.
+					if (sidx<3 || s[4]) {Audio._calcbiquadcoefs(s,type,s[0]/sndfreq,s[1],s[2]);}
+					s[4]=sidx<3?1:0;
+					// Process the input. Direct form 2 transposed.
+					let x=s[3];
+					note =s[7]*x+s[10];
+					s[10]=s[8]*x-s[ 5]*note+s[11];
+					s[11]=s[9]*x-s[ 6]*note;
+				}
+				note=note===note?note:0;
+				node.value=note;
+				// Remove constant nodes
+				if (iscon) {node.iscon=1;nidx=ni+1<nodes?nidx:0;}
+				else {nodearr[nidx++]=node;}
+			}
+			nodes=nidx;
+			// Add the note and mark silence if needed.
+			if (note<=-silthres || note>=silthres) {
+				let stop=sndidx+sillen;
+				sndstop=stop<maxlen?stop:maxlen;
+				silpos=sndidx+1;
+			}
+			if (sndidx>=sndlen) {
+				snd.resizelen(sndidx+1);
+				data=snd.data;
+				sndlen=data.length;
+			}
+			data[sndidx]=note;
+		}
+		snd.resizelen(silpos);
+		return snd;
+	}
+
+
+	// ----------------------------------------
+	// Default Sounds
+
+
+	static sfxlib={
+		// Misc
+		"explosion1":"#vol: 5 #freq: 300 #time: 2 #u: #freq #freq 1000 + / #noi: NOI #lpf: LPF F #freq B 1 A 1 #u - I #noi #bpf: BPF F #freq B 2 A #u I #noi #del: DEL T 0.15 #u * 0.75 + I 0.5 #u * 0.9 - #sig * #sig: #del #lpf #bpf #out: ENV A 0.01 R #time 0.01 - I #sig #vol *",
+		"explosion2":"#vol: 9 #freq: 100 #time: 2 #u: #freq #freq 1000 + / #noi: NOI #lpf: LPF F #freq B 1 A 1 #u - I #noi #bpf: BPF F #freq B 2 A #u I #noi #del: DEL T 0.15 #u * 0.75 + I 0.5 #u * 0.9 - #sig * #sig: #del #lpf #bpf #out: ENV A 0.01 R #time 0.01 - I #sig #vol *",
+		"gunshot1":"#vol: 5 #freq: 500 #time: .25 #u: #freq #freq 1000 + / #noi: NOI #lpf: LPF F #freq B 1 A 1 #u - I #noi #bpf: BPF F #freq B 2 A #u I #noi #del: DEL T 0.15 #u * 0.75 + I 0.5 #u * 0.9 - #sig * #sig: #del #lpf #bpf #out: ENV A 0.01 R #time 0.01 - I #sig #vol *",
+		"gunshot2":"#vol: 1 #freq: 1000 #time: .25 #u: #freq #freq 1000 + / #noi: NOI #lpf: LPF F #freq B 1 A 1 #u - I #noi #bpf: BPF F #freq B 2 A #u I #noi #del: DEL T 0.15 #u * 0.75 + I 0.5 #u * 0.9 - #sig * #sig: #del #lpf #bpf #out: ENV A 0.01 R #time 0.01 - I #sig #vol *",
+		"missile1":"#noi1: NOI H 1000 #noi2: #noi1 1 < -1 > #freq: TRI F 20 H 1000 L 100 #sigl: LPF F #freq I #noi2 B 1 #sigb: BPF F #freq I #noi2 B 2 #out: ENV A .015 R .985 I #sigl #sigb",
+		"electricity":"#freq: 159 #saw0: SAW F #freq #saw1: SAW F #freq 1.002 * #sig: LPF F 3000 I #saw0 #saw1 + 0.5 < -0.5 > #out: ENV S 2 I #sig",
+		"laser":"#vol: 1 #freq: 10000 #time: .25 #t: SAW F 1 #time / L 0 H #time #del1: DEL T #t .01 * I #sig -.35 * #del2: DEL T #t .10 * I #sig -.28 * #del3: DEL T #t .20 * I #sig -.21 * #del4: DEL T #t .60 * I #sig -.13 * #osc: SIN F #freq H 0.7 #sig: #osc #del1 #del2 #del3 #del4 #out: ENV A 0.01 R #time .01 - I #sig #vol *",
+		"thud":"#vol: 10 #freq: 80 #time: .2 #noi: NOI #bpf1: BPF F #freq B 2 I #noi #bpf2: BPF F #freq B 2 I #bpf1 #sig: #bpf2 #del #del: DEL T 0.003 I #bpf2 0.9 * #out: ENV R #time I #sig #vol *",
+		"marble":"#vol: .05 #freq: 7000 #time: .02 #noi: NOI #bpf1: BPF F #freq B 2 I #noi #bpf2: BPF F #freq B 2 I #bpf1 #sig: #bpf2 #del #del: DEL T 0.003 I #bpf2 0.9 * #out: ENV R #time I #sig #vol *",
+		// UI
+		"uiinc":"#vol: .05 #freq: 1500 #time: 0.1 #osc1: NOI H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 S #time .01 - .5 * R #time .01 - .5 * I #bpf #vol *",
+		"uidec":"#vol: .05 #freq: 1000 #time: 0.1 #osc1: NOI H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 S #time .01 - .5 * R #time .01 - .5 * I #bpf #vol *",
+		"uiconf":"#vol: .05 #freq: 4000 #time: 1.0 #osc1: NOI H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 R #time .01 - I #bpf #vol *",
+		"uierr":"#vol: .1 #freq: 400 #time: 0.5 #osc1: NOI H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 R #time .01 - I #bpf #vol *",
+		"uiclick":"#vol: .1 #freq: 180 #time: 0.1 #osc1: NOI H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 R #time .01 - I #bpf #vol *",
+		// String
+		"string":"#vol: 0.2 #freq: 100 #time: 5 #samp: 0.1 #pick: 0.15 #rate: 0.5 #freq / 1.174 #PLAYFREQ / - #dec : 2 -600000 #rate * #time #PLAYFREQ * / ^ #e0: #pick #rate * #e1: #rate #e0 - #noi : NOI H 1.4 L 0.9 #excp: ENV A #e0 D #e1 I #noi #excn: ENV A #e1 D #e0 I #noi #p0: #p1 #p1: #delp #n0: #n1 #n1: #deln #delp: DEL T #rate I #excp #n0 -0.17 * #n1 -0.83 * #deln: DEL T #rate I #excn #p0 -0.17 * #p1 -0.83 * + #dec * #idxp: #samp #rate * #idxn: #rate #idxp - #sig : #delp #idxp @ #deln #idxn @ #init: ENV D #rate #rot : APF F #freq 1.15 * A #vol I #sig 1 #init - * #excp #init * #out : ENV A 0.001 S #time 0.101 - D 0.1 I #rot",
+		"bell":"#vol: 1 #freq: 120 #time: 3 #sin1: SIN F #freq 1.00 * H 0.500 #env1: ENV R #time 1 / I #sin1 #sin2: SIN F #freq 2.25 * H 0.250 #env2: ENV R #time 2 / I #sin2 #sin3: SIN F #freq 3.93 * H 0.125 #env3: ENV R #time 3 / I #sin3 #sin4: SIN F #freq 8.89 * H 0.125 #env4: ENV R #time 4 / I #sin4 #out: #env1 #env2 + #env3 + #env4 + #vol *",
+		// Percussion
+		"hihat":"#vol: 0.2 #freq: 7000 #time: 0.1 #sig: NOI H 0.7 #vol * #hpf: HPF F #freq I #sig #bpf: BPF F #freq 1.4 * I #sig #out: ENV A 0.005 R #time 0.005 - I #hpf #bpf",
+		"kick" :"#vol: 0.3 #freq: 80 #time: 0.2 #f: SAW F 1 #time / L #freq H #freq .25 * #sig1: NOI H 8 #sig2: TRI F #f H 1.8 #lpf: LPF F #f B 1.75 I #sig1 #sig2 #out: ENV A 0.005 R #time 0.005 - I #lpf #vol *",
+		"snare":"#vol: 0.1 #freq: 200 #time: 0.2 #f: SAW F 1 #time / L #freq H #freq .5 * #sig1: NOI H 1 #sig2: TRI F #f .5 * H 1 #hpf: HPF F #f I #sig1 #sig2 #lpf: LPF F 10000 I #hpf #out: ENV A 0.005 R #time 0.005 - I #lpf #vol *",
+		// Wind
+		"flute":"#vol: 1 #freq: 200 #time: 2.0 #noi: NOI #nenv: ENV S #time .5 * I #noi #lpf: LPF F #freq B 2 I #nenv #sig: #del -.95 * #lpf #del: DEL T .5 #freq / I #sig #out: #sig",
+		"tuba" :"#vol: 1 #freq: 300 #time: 2.0 #noi: NOI #nenv: ENV R #time I #noi #lpf: LPF F #freq I #nenv #sig: #del .95 * #lpf #del: DEL T .02 I #sig #out: #sig"
+	};
+
+
+	static sfxload(name,vol,freq,time) {
+		let str=Audio.sfxlib[name];
+		let sil=time;
+		if (str===undefined) {throw "unknown effect: "+name;}
+		if (vol !==undefined) {str=str.replace( /#vol: \S*/i,`#vol : ${ vol.toFixed(6)}`);}
+		if (freq!==undefined) {str=str.replace(/#freq: \S*/i,`#freq: ${freq.toFixed(6)}`);}
+		if (time!==undefined) {str=str.replace(/#time: \S*/i,`#time: ${time.toFixed(6)}`);}
+		else {time=5;sil=0.1;}
+		return Audio.SFX(str,time,sil);
+	}
+
+
+	static sfxplay(name,vol,freq,time) {
+		Audio.sfxload(name,vol,freq,time).play();
 	}
 
 }

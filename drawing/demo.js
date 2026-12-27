@@ -97,11 +97,13 @@ export class DrawPerf {
 		for (let i=0;i<2;i++) {
 			let name=["fillpath","drawimage"][i];
 			let func=Draw.prototype[name].toString();
+			// Make sure we return the pixels modified.
 			func=func.replace(/\{/,"{\n\t\tlet _pixelcount=0;");
 			func=func.replace(/}\s*$/,"\treturn;\n}");
 			func=func.replace(/return;/g,"return _pixelcount;");
 			if (!i) {func=func.replace(/do {/g,"_pixelcount+=stop-pix;\n\t\t\t\tdo {");}
 			else    {func=func.replace(/for \(let dstx/,"_pixelcount+=dstmaxx-dstminx; for (let dstx");}
+			// Strip function declaration and '}'.
 			let reg=/.*?\((.*?)\)[ \n\t]{([\s\S]*)}/gmi;
 			let match=reg.exec(func);
 			Draw.prototype["_"+name]=new Function(match[1].split(","),match[2]);

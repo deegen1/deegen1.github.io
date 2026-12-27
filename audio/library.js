@@ -1,7 +1,7 @@
 /*------------------------------------------------------------------------------
 
 
-library.js - v17.68
+library.js - v19.84
 
 Copyright 2026 Alec Dee - MIT license - SPDX: MIT
 2dee.net - akdee144@gmail.com
@@ -12,14 +12,14 @@ Versions
 
 
 Env     - v1.02
-Random  - v1.11
-Data    - v1.00
-Vector  - v3.14
+Random  - v1.13
+Data    - v2.04
+Vector  - v3.16
 Input   - v1.19
-Drawing - v5.04
+Drawing - v5.10
 UI      - v1.03
-Audio   - v3.12
-Physics - v1.03
+Audio   - v3.15
+Physics - v2.02
 
 
 --------------------------------------------------------------------------------
@@ -70,7 +70,7 @@ export {Env};
 
 
 //---------------------------------------------------------------------------------
-// Random - v1.11
+// Random - v1.13
 
 
 export class Random {
@@ -86,18 +86,22 @@ export class Random {
 		if (seed===undefined || seed===null) {
 			seed=performance.timeOrigin+performance.now();
 		}
-		if (seed.length===2) {
-			this.acc=seed[0];
-			this.inc=seed[1];
-		} else if (seed.acc!==undefined) {
-			this.acc=seed.acc;
-			this.inc=seed.inc;
+		let acc,inc;
+		if ((typeof seed)==="number") {
+			acc=Random.hashu32(seed/4294967296);
+			inc=Random.hashu32(seed^acc);
+		} else if (seed.length===2) {
+			acc=seed[0];
+			inc=seed[1];
 		} else {
-			this.acc=(seed/4294967296)>>>0;
-			this.inc=seed>>>0;
-			this.acc=this.getu32();
-			this.inc=(this.getu32()|1)>>>0;
+			acc=seed.acc;
+			inc=seed.inc;
 		}
+		if (acc===undefined || inc===undefined) {
+			throw `unable to process seed: ${seed}`;
+		}
+		this.acc=acc>>>0;
+		this.inc=(inc|1)>>>0;
 	}
 
 
@@ -117,18 +121,6 @@ export class Random {
 	}
 
 
-	/*static hashu64(val) {
-		let hash=val^0xaaaaaaaaaaaaaaab;
-		hash+=hash<<27;hash^=hash>>>17;
-		hash+=hash<<10;hash^=hash>>>19;
-		hash+=hash<<12;hash^=hash>>> 6;
-		hash+=hash<<10;hash^=hash>>>26;
-		hash+=hash<<10;hash^=hash>>>13;
-		hash+=hash<<19;hash^=hash>>>29;
-		return hash>>>0;
-	}*/
-
-
 	getu32() {
 		let hash=(this.acc+this.inc)>>>0;
 		this.acc=hash;
@@ -146,7 +138,7 @@ export class Random {
 		if (!(mod>0 && (mod>>>0)===mod)) {
 			throw "mod out of range: "+mod;
 		}
-		let rand=0,rem=0,nmod=(-mod)>>>0;
+		let rand,rem,nmod=(-mod)>>>0;
 		do {
 			rand=this.getu32();
 			rem=rand%mod;
@@ -178,17 +170,184 @@ export class Random {
 
 
 //---------------------------------------------------------------------------------
-// Data - v1.00
+// Data - v2.04
+
+
+class ListLink {
+
+	constructor(obj) {
+		this.prev=null;
+		this.next=null;
+		this.list=null;
+		this.obj=obj??null;
+		this.idx=null;
+	}
+
+
+	release() {this.remove();}
+
+
+	add(list) {list.add(this);}
+
+
+	remove(clear=false) {
+		let list=this.list;
+		if (list!==null) {list.remove(this,clear);}
+		return list;
+	}
+
+}
+
+
+export class List {
+
+	static Link=ListLink;
+
+
+	constructor(ptr=null) {
+		this.head=null;
+		this.tail=null;
+		this.ptr=ptr;
+		this.count=0;
+	}
+
+
+	release(clear=false) {
+		let link=this.head;
+		while (link!==null) {
+			let next=link.next;
+			link.prev=null;
+			link.next=null;
+			link.list=null;
+			if (clear) {link.obj=null;}
+			link=next;
+		}
+		this.count=0;
+	}
+
+
+	first() {return this.head;}
+
+
+	last() {return this.tail;}
+
+
+	*iter() {
+		let link,next=this.head;
+		while ((link=next)!==null) {
+			next=link.next;
+			yield link.obj;
+		}
+	}
+
+
+	array() {return Array.from(this.iter());}
+
+
+	add(value) {
+		let link=new ListLink(value);
+		this.addafter(link,this.tail);
+		return link;
+	}
+
+
+	addafter(link,prev=null) {
+		// Inserts the link after prev.
+		if (link.list!==null) {throw "link already in list";}
+		let next;
+		if (prev!==null) {
+			next=prev.next;
+			prev.next=link;
+		} else {
+			next=this.head;
+			this.head=link;
+		}
+		link.prev=prev;
+		link.next=next;
+		link.list=this;
+		if (next!==null) {
+			next.prev=link;
+		} else {
+			this.tail=link;
+		}
+		this.count++;
+	}
+
+
+	addbefore(link,next=null) {
+		// Inserts the link before next.
+		if (link.list!==null) {throw "link already in list";}
+		let prev;
+		if (next!==null) {
+			prev=next.prev;
+			next.prev=link;
+		} else {
+			prev=this.tail;
+			this.tail=link;
+		}
+		link.prev=prev;
+		link.next=next;
+		link.list=this;
+		if (prev!==null) {
+			prev.next=link;
+		} else {
+			this.head=link;
+		}
+		this.count++;
+	}
+
+
+	remove(link,clear) {
+		if (link===null) {return;}
+		let list=link.list;
+		if (list===null) {return;}
+		if (list!==this) {throw "removing from wrong list";}
+		let prev=link.prev;
+		let next=link.next;
+		if (prev!==null) {
+			prev.next=next;
+		} else {
+			this.head=next;
+		}
+		if (next!==null) {
+			next.prev=prev;
+		} else {
+			this.tail=prev;
+		}
+		this.count--;
+		link.prev=null;
+		link.next=null;
+		link.list=null;
+		if (clear) {link.obj=null;}
+	}
+
+}
 
 
 class TreeNode {
 
 	constructor(value) {
-		this.weight=1;
+		this.weight=0;
 		this.parent=null;
 		this.left=null;
 		this.right=null;
 		this.value=value;
+	}
+
+
+	remove() {
+		let tree=this.tree();
+		if (tree!==null) {tree.removenode(this);}
+		return tree;
+	}
+
+
+	tree() {
+		// zero.value=tree. Searching up is ~(h-1)/2, searching down is ~1.
+		if (!this.weight) {return null;}
+		let zero=this,node=this.left;
+		while (node!==null) {zero=node;node=node.left;}
+		return zero.value;
 	}
 
 
@@ -204,15 +363,13 @@ class TreeNode {
 		//
 		// If N has a right child, R, the left-most child of R is the next node.
 		// Otherwise, the nearest parent of N with N on the left is the next node.
-		let node=this,child=this.right;
-		if (child) {
-			while (child) {node=child;child=child.left;}
+		let n0=this,n1=n0.right,n2=n1.left;
+		if (n2!==null) {
+			do {n0=n1;n1=n2;n2=n2.left;} while (n2!==null);
 		} else {
-			while (node && Object.is(node.right,child)) {
-				child=node;node=node.parent;
-			}
+			do {n1=n0;n0=n0.parent;} while (n0.right===n1);
 		}
-		return node;
+		return n0.weight?n0:null;
 	}
 
 
@@ -228,69 +385,13 @@ class TreeNode {
 		//
 		// If N has a left child, L, the right-most child of L is the next node.
 		// Otherwise, the nearest parent of N with N on the right is the next node.
-		let node=this,child=this.left;
-		if (child) {
-			while (child) {node=child;child=child.right;}
+		let n0=this,n1=n0.left,n2=n1.right;
+		if (n2!==null) {
+			do {n0=n1;n1=n2;n2=n2.right;} while (n2!==null);
 		} else {
-			while (node && Object.is(node.left,child)) {
-				child=node;node=node.parent;
-			}
+			do {n1=n0;n0=n0.parent;} while (n0.left===n1);
 		}
-		return node;
-	}
-
-
-	rotleft() {
-		// Raise z, lower x, and maintain the sorted order of the nodes.
-		//
-		//        A                B
-		//       / \              / \
-		//      x   B     ->     A   z
-		//         / \          / \
-		//        y   z        x   y
-		//
-		let a=this;
-		let b=a.right;
-		let r=b.left;
-		b.parent=a.parent;
-		b.left=a;
-		a.parent=b;
-		a.right=r;
-		if (r) {r.parent=a;}
-		a.calcweight();
-		b.calcweight();
-		return b;
-	}
-
-
-	rotright() {
-		// Raise x, lower z, and maintain the sorted order of the nodes.
-		//
-		//          A            B
-		//         / \          / \
-		//        B   z   ->   x   A
-		//       / \              / \
-		//      x   y            y   z
-		//
-		let a=this;
-		let b=a.left;
-		let l=b.right;
-		b.parent=a.parent;
-		b.right=a;
-		a.parent=b;
-		a.left=l;
-		if (l) {l.parent=a;}
-		a.calcweight();
-		b.calcweight();
-		return b;
-	}
-
-
-	calcweight() {
-		let l=this.left,r=this.right,weight=1;
-		if (l) {weight+=l.weight;}
-		if (r) {weight+=r.weight;}
-		this.weight=weight;
+		return n0.weight?n0:null;
 	}
 
 
@@ -298,20 +399,19 @@ class TreeNode {
 		// Returns the node's index within the tree. Ex: tree[node.index()]=node
 		let idx=-1;
 		let node=this,prev=this.right;
-		while (node) {
-			if (Object.is(node.right,prev)) {
-				idx+=node.left?node.left.weight+1:1;
-			}
+		while (true) {
+			let l=node.left;
+			if (node.right===prev) {idx+=l.weight+1;}
+			else if (l!==prev) {return idx;}
 			prev=node;
 			node=node.parent;
 		}
-		return idx;
 	}
 
 }
 
 
-class Tree {
+export class Tree {
 
 	static Node=TreeNode;
 
@@ -331,78 +431,78 @@ class Tree {
 
 	static defcmp(l,r) {
 		if (l<r) {return -1;}
-		if (l>r) {return  1;}
-		return 0;
+		return r<l?1:0;
 	}
 
 
-	constructor(cmp=Tree.defcmp,duplicate=Tree.ADD) {
+	constructor(cmp=null,duplicate=Tree.ADD) {
 		// cmp(l,r) is expected to be a function where
 		//
 		//      cmp(l,r)<0 if l<r
 		//      cmp(l,r)=0 if l=r
 		//      cmp(l,r)>0 if l>r
 		//
-		this.cmp=cmp;
+		this.cmp=cmp??Tree.defcmp;
 		this.duplicate=duplicate;
-		this.root=null;
+		this.zero=new TreeNode(this);
+		this.root=this.zero;
+		this.length=0;
 	}
 
 
-	clear() {this.root=null;}
-
-
-	length() {
-		// Return the number of nodes in the tree.
-		return this.root?this.root.weight:0;
-	}
-
-
-	get(i) {
-		// Index nodes like an array.
-		let node=this.root;
-		let weight=node?node.weight:0;
-		if (i<0) {i+=weight;}
-		if (i<0 || i>=weight) {return null;}
-		while (true) {
-			let left=node.left;
-			let lw=left?left.weight:0;
-			if (i>lw) {
-				i-=lw+1;
-				node=node.right;
-			} else if (i===lw) {
-				break;
-			} else {
-				node=left;
-			}
-		}
-		return node;
-	}
-
-
-	*iter() {
-		// Iterate over all nodes in ascending order.
-		let node=this.first();
-		while (node) {
-			yield node;
-			node=node.next();
+	release() {
+		let node,zero=this.zero;
+		while ((node=this.root)!==zero) {
+			this.removenode(node);
 		}
 	}
 
 
 	first() {
 		// Return the smallest node in the tree.
-		let node=this.root,ret=null;
-		while (node) {ret=node;node=node.left;}
+		let node=this.root,ret=null,zero=this.zero;
+		while (node!==zero) {ret=node;node=node.left;}
 		return ret;
 	}
 
 
 	last() {
 		// Return the greatest node in the tree.
-		let node=this.root,ret=null;
-		while (node) {ret=node;node=node.right;}
+		let node=this.root,ret=null,zero=this.zero;
+		while (node!==zero) {ret=node;node=node.right;}
 		return ret;
+	}
+
+
+	*iter() {
+		// Iterate over all nodes in ascending order.
+		let node=this.first();
+		while (node!==null) {
+			let next=node.next();
+			yield node;
+			node=next;
+		}
+	}
+
+
+	get(i) {
+		// Index nodes like an array.
+		let node=this.root;
+		let weight=node.weight;
+		if (i<0) {i+=weight;}
+		if (i<0 || i>=weight) {return null;}
+		while (true) {
+			let l=node.left;
+			let lw=l.weight;
+			if (i>=lw) {
+				i-=lw+1;
+				if (i<0) {break;}
+				node=node.right;
+			} else {
+				node=l;
+			}
+		}
+		return node;
 	}
 
 
@@ -416,67 +516,64 @@ class Tree {
 		//      GT : Return the least    node>value.
 		//      GE : Return the least    node>=value.
 		//
-		let node=this.root,ret=null;
+		let node=this.root,ret=null,zero=this.zero;
 		let cmp=this.cmp;
-		let dup=this.duplicate;
-		let lset  =[false,false,true ,true ,false,false][mode];
-		let rset  =[false,false,false,false,true ,true ][mode];
-		let eset  =[true ,true ,false,true ,false,true ][mode];
-		let eright=[false,true ,false,true ,true ,false][mode];
-		while (node) {
+		let set=0x34652>>>(mode*3);
+		let right=1|((0x34>>>mode)&2);
+		while (node!==zero) {
 			let c=cmp(node.value,value);
-			if (c<0) {
-				if (lset) {ret=node;}
-				node=node.right;
-			} else if (c>0) {
-				if (rset) {ret=node;}
-				node=node.left;
-			} else {
-				if (eset) {
-					ret=node;
-					if (dup) {break;}
-				}
-				node=eright?node.right:node.left;
-			}
+			let bit=1<<(1+(c>0)-(c<0));
+			ret=(set&bit)?node:ret;
+			node=(right&bit)?node.right:node.left;
 		}
 		return ret;
 	}
 
 
-	addnode(orig) {
-		// Find a leaf node to add the new value to. Then rebalance from the new node on
-		// up. By traversing right when cmp<=0, this algorithm is stable.
-		let value=orig.value;
-		let node=this.root,prev=null;
-		let cmp=this.cmp;
-		let dup=this.duplicate,c=0;
-		while (node) {
-			c=cmp(node.value,value);
-			if (c===0 && dup) {
-				if (dup===Tree.DISCARD) {return null;}
-				node.value=value;
-				return node;
-			}
-			prev=node;
-			node=c>0?node.left:node.right;
-		}
-		orig.weight=1;
-		orig.left=null;
-		orig.right=null;
-		orig.parent=prev;
-		if (prev===null) {
-			this.root=orig;
-		} else {
-			if (c>0) {prev.left=orig;}
-			else     {prev.right=orig;}
-			this.rebalance(prev);
-		}
-		return orig;
+	add(value) {
+		return this.addnode(new TreeNode(value));
 	}
 
 
-	add(value) {
-		return this.addnode(new TreeNode(value));
+	remove(value) {
+		// Remove a node given a value.
+		let node=this.find(value);
+		if (node!==null) {this.removenode(node);}
+		return node;
+	}
+
+
+	addnode(node) {
+		// Find a leaf node to add the new value to. Then rebalance from the new node on
+		// up. By traversing right when cmp<=0, this algorithm is stable.
+		if (node.weight) {throw "node already in tree";}
+		let value=node.value;
+		let trav=this.root,zero=this.zero,prev=zero;
+		let cmp=this.cmp;
+		let dup=this.duplicate,c=0;
+		while (trav!==zero) {
+			c=cmp(trav.value,value);
+			if (c===0 && dup) {
+				if (dup===Tree.DISCARD) {return null;}
+				trav.value=value;
+				return trav;
+			}
+			prev=trav;
+			trav=c>0?trav.left:trav.right;
+		}
+		this.length++;
+		node.weight=1;
+		node.left=zero;
+		node.right=zero;
+		node.parent=prev;
+		if (prev===zero) {
+			this.root=node;
+		} else {
+			if (c>0) {prev.left=node;}
+			else     {prev.right=node;}
+			this.rebalance(prev);
+		}
+		return node;
 	}
 
 
@@ -499,83 +596,132 @@ class Tree {
 		//        / \                |   / \                     |
 		//       X   *               |  *   B                    |
 		//
-		let p=node.parent;
-		let l=node.left,r=node.right;
-		let next=null,bal=null;
-		if (r===null) {
+		if (!node.weight) {throw "double removal";}
+		let p=node.parent,l=node.left,r=node.right;
+		let zero=this.zero,next=r,bal=p;
+		node.weight=0;
+		node.parent=null;
+		node.left=null;
+		node.right=null;
+		if (r===zero) {
 			// Case 1
-			bal=p;next=l;l=null;
-		} else if (r.left) {
+			next=l;l=zero;
+		} else if (r.left!==zero) {
 			// Case 2
-			next=r;
-			while (next.left) {bal=next;next=next.left;}
-			let c=next.right;
+			let c=next.left;
+			do {bal=next;next=c;c=next.left;} while (c!==zero);
+			c=next.right;
 			bal.left=c;
-			if (c) {c.parent=bal;}
+			c.parent=bal;
 		} else {
 			// Case 3
-			bal=r;next=r;r=null;
+			bal=r;r=zero;
 		}
 		// Replace node with next.
-		if (p===null) {this.root=next;}
-		else if (Object.is(p.left,node)) {p.left=next;}
+		if (p===zero) {this.root=next;}
+		else if (p.left===node) {p.left=next;}
 		else {p.right=next;}
-		if (next) {
-			next.parent=p;
-			if (l) {next.left=l;l.parent=next;}
-			if (r) {next.right=r;r.parent=next;}
+		this.length--;
+		next.parent=p;
+		if (l!==zero) {
+			next.left=l;
+			l.parent=next;
+		}
+		if (r!==zero) {
+			next.right=r;
+			r.parent=next;
 		}
 		this.rebalance(bal);
 	}
 
 
-	remove(value) {
-		// Remove a node given a value.
-		let node=this.find(value);
-		if (node) {this.removenode(node);}
-		return node;
-	}
-
-
 	rebalance(next) {
-		// Rebalance from next upward. If 2 children differ in weight by a ratio of 2.5 or
-		// more, we can rotate to rebalance.
-		function Weight(n) {return n?n.weight:0;}
-		while (next) {
-			let node=next,orig=next;
-			next=node.parent;
-			let l=node.left,r=node.right;
-			let lw=Weight(l),rw=Weight(r);
-			if (rw*5+2<lw*2) {
+		// Rebalance from next upward.
+		let zero=this.zero;
+		while (next!==zero) {
+			let n=next,orig=next;
+			next=n.parent;
+			let l=n.left,r=n.right;
+			let lw=l.weight,rw=r.weight;
+			// Primary invariant: L*17+7<R*7, secondary invariant: L.L*17+4<L*7.
+			// con=4 has fewest rebalances and lowest height. 17/7>1+sqrt(2).
+			let rem=(rw+lw+7)>>>3;
+			if (rw+rw<lw-rem) {
 				// Leaning to the left.
-				if (Weight(l.left)*5<lw*2) {node.left=l.rotleft();}
-				node=node.rotright();
-			} else if (lw*5+2<rw*2) {
+				r=l.right;
+				let a=l.left;
+				let aw=a.weight;
+				if (aw+aw<lw-((aw+lw+4)>>>3)) {
+					// Left rotate L, then right rotate N.
+					//
+					//          N                N               R
+					//         / \              / \             / \
+					//        L   d            R   d           /   \
+					//       / \      ->      / \      ->     L     N
+					//      a   R            L   c           / \   / \
+					//         / \          / \             a   b c   d
+					//        b   c        a   b
+					//
+					let b=r.left;
+					l.parent=r;
+					l.right=b;
+					b.parent=l;
+					l.weight=b.weight+aw+1;
+					r.left=l;l=r;
+					r=r.right;
+				}
+				// Right rotate N.
+				//
+				//          N            L
+				//         / \          / \
+				//        L   c   ->   a   N
+				//       / \              / \
+				//      a   b            b   c
+				//
+				n.parent=l;
+				n.left=r;
+				r.parent=n;
+				n.weight=r.weight+rw+1;
+				l.parent=next;
+				l.right=n;
+				n=l;
+			} else if (lw+lw<rw-rem) {
 				// Leaning to the right.
-				if (Weight(r.right)*5<rw*2) {node.right=r.rotright();}
-				node=node.rotleft();
-			} else {
-				// Balanced.
-				node.weight=lw+rw+1;
-				continue;
+				l=r.left;
+				let d=r.right;
+				let dw=d.weight;
+				if (dw+dw<rw-((dw+rw+4)>>>3)) {
+					// Right rotate R, then left rotate N.
+					let c=l.right;
+					r.parent=l;
+					r.left=c;
+					c.parent=r;
+					r.weight=c.weight+dw+1;
+					l.right=r;r=l;
+					l=l.left;
+				}
+				// Left rotate N.
+				n.parent=r;
+				n.right=l;
+				l.parent=n;
+				n.weight=l.weight+lw+1;
+				r.parent=next;
+				r.left=n;
+				n=r;
 			}
-			if (next===null) {this.root=node;}
-			else if (Object.is(next.left,orig)) {next.left=node;}
-			else {next.right=node;}
+			n.weight=lw+rw+1;
+			if (n===orig) {continue;}
+			if (next===zero) {this.root=n;}
+			else if (next.left===orig) {next.left=n;}
+			else {next.right=n;}
 		}
 	}
 
 }
 
 
-const Data={
-	Tree:Tree,
-};
-export {Data};
-
-
 //---------------------------------------------------------------------------------
-// Vector - v3.14
+// Vector - v3.16
 
 
 export class Vector extends Array {
@@ -635,8 +781,8 @@ export class Vector extends Array {
 	}
 
 
-	lt(u,v) {return u.cmp(v)<0;}
-	le(u,v) {return u.cmp(v)<=0;}
+	lt(v) {return this.cmp(v)<0;}
+	le(v) {return this.cmp(v)<=0;}
 
 
 	imin(v) {
@@ -839,7 +985,7 @@ export class Vector extends Array {
 	randomize() {
 		let u=this,len=this.length;
 		if (!len) {return this;}
-		let mag=0,rnd=Vector.rnd;
+		let mag,rnd=Vector.rnd;
 		do {
 			mag=0;
 			for (let i=0;i<len;i++) {
@@ -861,7 +1007,7 @@ export class Vector extends Array {
 
 export class Matrix extends Array {
 
-	static _perm=[];
+	static _tmp=[];
 
 
 	constructor(rows,cols,init=true) {
@@ -890,31 +1036,79 @@ export class Matrix extends Array {
 
 	set(val=0) {
 		let elem=this;
-		let elems=this.rows*this.cols,vlen=val.length;
+		let rows=this.rows,cols=this.cols;
+		let elems=rows*cols,vlen=val.length;
 		if (vlen===undefined) {
 			for (let i=0;i<elems;i++) {elem[i]=val;}
-		} else {
+		} else if (val instanceof Matrix) {
 			if (vlen!==elems) {elem.length=vlen;}
 			this.rows=val.rows;
 			this.cols=val.cols;
+			for (let i=0;i<vlen;i++) {elem[i]=val[i];}
+		} else {
+			if (vlen!==elems) {throw `invalid array dimensions: ${vlen}!=${elems}`;}
 			for (let i=0;i<vlen;i++) {elem[i]=val[i];}
 		}
 		return this;
 	}
 
 
+	copy() {return new Matrix(this);}
+
+
+	// ----------------------------------------
+	// Algebra
+
+
+	ineg() {
+		let elems=this.length;
+		let elem=this;
+		for (let i=0;i<elems;i++) {elem[i]=-elem[i];}
+		return this;
+	}
+
+
+	neg() {return (new Matrix(this)).ineg();}
+
+
+	iadd(b) {
+		let rows=this.rows,cols=this.cols;
+		if (rows!==b.rows || cols!==b.cols) {throw `mat-mat dimensions: (${rows},${cols}) != (${b.rows},${b.cols})`;}
+		let elems=this.length;
+		let aelem=this,belem=b;
+		for (let i=0;i<elems;i++) {aelem[i]+=belem[i];}
+		return this;
+	}
+
+
+	add(b) {return (new Matrix(this)).iadd(b);}
+
+
+	isub(b) {
+		let rows=this.rows,cols=this.cols;
+		if (rows!==b.rows || cols!==b.cols) {throw `mat-mat dimensions: (${rows},${cols}) != (${b.rows},${b.cols})`;}
+		let elems=this.length;
+		let aelem=this,belem=b;
+		for (let i=0;i<elems;i++) {aelem[i]-=belem[i];}
+		return this;
+	}
+
+
+	sub(b) {return (new Matrix(this)).isub(b);}
+
+
 	mul(b) {
 		let aelem=this;
-		let arows=this.rows,acols=this.cols;
-		let aelems=this.length,belems=b.length;
+		let aelems=this.length,arows=this.rows,acols=this.cols;
+		let belems=b.length,bcols=b.cols;
 		if (belems===undefined) {
 			// scalar
 			let m=new Matrix(arows,acols,false);
 			for (let i=0;i<aelems;i++) {m[i]=aelem[i]*b;}
 			return m;
-		} else if (!(b instanceof Matrix)) {
+		} else if (bcols===undefined) {
 			// vector
-			if (belems!==acols) {throw `mat*vec dimensions: ${acols}!=${belems}`;}
+			if (acols!==belems) {throw `mat*vec dimensions: ${acols} != ${belems}`;}
 			let v=new Vector(arows,false);
 			for (let r=0,i=0;r<arows;r++) {
 				let sum=0;
@@ -924,9 +1118,9 @@ export class Matrix extends Array {
 			return v;
 		}
 		// matrix
-		let bcols=b.cols,melems=arows*bcols;belems--;
-		if (acols!==b.rows) {throw `A*B needs cols(A)=rows(B): ${acols}, ${b.rows}`;}
+		if (acols!==b.rows) {throw `A*B needs cols(A)=rows(B): ${acols} != ${b.rows}`;}
 		let m=new Matrix(arows,bcols,false);
+		let melems=arows*bcols;belems--;
 		let belem=b,melem=m;
 		let aidx=0,bidx=0;
 		for (let i=0;i<melems;i++) {
@@ -957,55 +1151,13 @@ export class Matrix extends Array {
 	}
 
 
-	det() {
-		let dim=this.rows,cols=this.cols,elems=dim*dim;
-		if (dim!==cols) {return 0;}
-		// Copy the matrix. Use the upper triangular form to compute the determinant.
-		let elem=new Matrix(this);
-		let det=1;
-		for (let i=0;i<dim;i++) {
-			// Find a column with an invertible element on row i.
-			let j=i+1,row=i*dim,stop=row+dim,swap=-1;
-			let max=0,inv=0;
-			for (let c=i;c<dim;c++) {
-				let x=elem[row+c],a=x<0?-x:x;
-				if (max<a) {
-					max=a;
-					inv=x;
-					swap=c;
-				}
-			}
-			det*=swap===i?inv:-inv;
-			// We couldn't find an element, so det=0.
-			if (swap<0) {break;}
-			// Normalize the row.
-			elem[row+swap]=elem[row+i];
-			for (let c=row+j;c<stop;c++) {elem[c]/=inv;}
-			// Row reduce the lower triangle.
-			for (let e=j*dim;e<elems;e+=dim) {
-				let mul=elem[e+swap];
-				elem[e+swap]=elem[e+i];
-				let dst=e+j,src=row+j;
-				while (src<stop) {
-					elem[dst++]-=elem[src++]*mul;
-				}
-			}
-		}
-		return det;
-	}
-
-
-	inv() {return (new Matrix(this)).invert();}
-
-
 	invert() {
 		// Returns the multiplicative inverse of A.
 		let dim=this.rows,cols=this.cols;
 		if (dim!==cols) {throw `Can only invert square matrices: ${dim}, ${cols}`;}
 		let elem=this;
-		let perm=Matrix._perm;
-		if (perm.length<dim) {Matrix._perm=perm=new Array(dim);}
-		// let perm=new Array(dim);
+		let perm=Matrix._tmp;
+		if (perm.length<dim) {Matrix._tmp=perm=new Array(dim);}
 		for (let i=0;i<dim;i++) {
 			// Find a column with an invertible element on row i.
 			let row=i*dim,stop=row+dim,swap=-1;
@@ -1050,6 +1202,53 @@ export class Matrix extends Array {
 			}
 		}
 		return this;
+	}
+
+
+	inv() {return (new Matrix(this)).invert();}
+
+
+	// ----------------------------------------
+	// Geometry
+
+
+	det() {
+		let dim=this.rows,cols=this.cols,elems=dim*dim;
+		if (dim!==cols) {return 0;}
+		// Copy the matrix. Use the upper triangular form to compute the determinant.
+		let elem=Matrix._tmp;
+		if (elem.length<elems) {Matrix._tmp=elem=new Array(elems);}
+		for (let i=0;i<elems;i++) {elem[i]=this[i];}
+		let det=1;
+		for (let i=0;i<dim;i++) {
+			// Find a column with an invertible element on row i.
+			let j=i+1,row=i*dim,stop=row+dim,swap=-1;
+			let max=0,inv=0;
+			for (let c=i;c<dim;c++) {
+				let x=elem[row+c],a=x<0?-x:x;
+				if (max<a) {
+					max=a;
+					inv=x;
+					swap=c;
+				}
+			}
+			det*=swap===i?inv:-inv;
+			// We couldn't find an element, so det=0.
+			if (swap<0) {break;}
+			// Normalize the row.
+			elem[row+swap]=elem[row+i];
+			for (let c=row+j;c<stop;c++) {elem[c]/=inv;}
+			// Row reduce the lower triangle.
+			for (let e=j*dim;e<elems;e+=dim) {
+				let mul=elem[e+swap];
+				elem[e+swap]=elem[e+i];
+				let dst=e+j,src=row+j;
+				while (src<stop) {
+					elem[dst++]-=elem[src++]*mul;
+				}
+			}
+		}
+		return det;
 	}
 
 
@@ -1140,12 +1339,12 @@ export class Transform {
 		if (isNaN(dim)) {
 			if (vec) {dim=vec.length;}
 			else if (mat) {dim=mat.rows;}
-			else if (scale && scale.length) {dim=scale.length;}
+			else if (scale) {dim=scale.length??NaN;}
 			if (isNaN(dim)) {throw "no dimension";}
 		}
 		if (!vec)      {vec=new Vector(dim);}
 		else if (init) {vec=new Vector(vec);}
-		if (!mat)      {mat=(new Matrix(dim)).one();}
+		if (!mat)      {mat=(new Matrix(dim,dim,false)).one();}
 		else if (init) {mat=new Matrix(mat);}
 		if (vec.length!==dim) {throw `vec dimension: ${vec.length}!=${dim}`;}
 		if (mat.rows!==dim || mat.cols!==dim) {throw `mat dimensions: (${mat.rows},${mat.cols})!=${dim}`;}
@@ -1164,12 +1363,13 @@ export class Transform {
 	}
 
 
-	apply(point) {
+	apply(b) {
 		// (A.apply(B)).apply(P) = A.apply(B.apply(P))
 		let amat=this.mat,avec=this.vec;
-		let bmat=point.mat,bvec=point.vec;
-		if (!bmat || !bvec) {return amat.mul(point).iadd(avec);}
-		return new Transform({mat:amat.mul(bmat),vec:amat.mul(bvec).iadd(avec)},false);
+		let bmat=b.mat,bvec=b.vec??b;
+		let vec=amat.mul(bvec).iadd(avec);
+		if (!bmat) {return vec;}
+		return new Transform({mat:amat.mul(bmat),vec:vec},false);
 	}
 
 
@@ -1235,8 +1435,7 @@ export class Transform {
 
 
 	rotatemat(angs) {
-		let rot=Matrix.fromangles(angs);
-		this.mat.set(rot.mul(this.mat));
+		this.mat.rotate(angs);
 		return this;
 	}
 
@@ -1633,7 +1832,7 @@ export class Input {
 
 
 //---------------------------------------------------------------------------------
-// Drawing - v5.04
+// Drawing - v5.10
 
 
 class DrawPath {
@@ -1725,10 +1924,10 @@ class DrawPath {
 			w=arr[idx-1];
 		} else if (!--this.curve) {
 			this.curve=3;
-			w=arr[idx-1];let p2x=w.x-x,p2y=w.y-y;
-			w=arr[idx-2];let p1x=w.x-x,p1y=w.y-y;
-			w=arr[idx-3];let p0x=w.x-x,p0y=w.y-y;
-			area+=(p0x*(2*p1y+p2y)+p1x*(p2y-2*p0y)-p2x*(p1y+p0y))*0.3;
+			w=arr[idx-1];let x2=w.x-x,y2=w.y-y;
+			w=arr[idx-2];let x1=w.x-x,y1=w.y-y;
+			w=arr[idx-3];let x0=w.x-x,y0=w.y-y;
+			area+=(x0*(2*y1+y2)+x1*(y2-2*y0)-x2*(y1+y0))*0.3;
 		}
 		if (w!==null) {
 			area+=w.x*y-w.y*x;
@@ -1946,9 +2145,8 @@ class DrawPath {
 		inrad=inrad??-outrad;
 		let out=new Draw.Path();
 		let scale=(this.maxx-this.minx+this.maxy-this.miny)/1000;
-		if (!(scale>1e-10)) {return out;}
+		scale=scale>1e-10?scale:1e-10;
 		let curvemaxdist2=0.03*scale*scale;
-		let maxext=Math.abs(outrad-inrad)+1e-10;
 		let lv=DrawPath._traceline,cv=DrawPath._tracecurve;
 		let li=0;
 		function AddSeg(x,y) {
@@ -1976,6 +2174,14 @@ class DrawPath {
 				// Remove overlapping points.
 				if (li>2) {
 					let x0=lv[0],y0=lv[1];
+					if (closed) {
+						while (li>2) {
+							let dx=lv[li-2]-x0;
+							let dy=lv[li-1]-y0;
+							if (dx*dx+dy*dy>1e-10) {break;}
+							li-=2;
+						}
+					}
 					let ni=2;
 					for (let j=2;j<li;j+=2) {
 						let x1=lv[j  ],dx=x1-x0;
@@ -1986,15 +2192,6 @@ class DrawPath {
 						}
 					}
 					li=ni;
-					if (closed) {
-						x0=lv[0];y0=lv[1];
-						while (li>2) {
-							let dx=lv[li-2]-x0;
-							let dy=lv[li-1]-y0;
-							if (dx*dx+dy*dy>1e-10) {break;}
-							li-=2;
-						}
-					}
 				}
 				if (li===2) {
 					// Single point.
@@ -2002,7 +2199,9 @@ class DrawPath {
 				} else if (li>2) {
 					// Trace around line segments.
 					for (let side=0;side<2;side++) {
-						let rad=(side>0)===(area<0)?inrad:outrad;
+						let off=(side>0)===(area<0)?inrad:outrad;
+						let maxext=Math.abs(off)*2+1e-10;
+						if (!(maxext<Infinity)) {continue;}
 						let i0=2,i1=0;
 						if (side!==closed) {i1=li-2;i0=i1-2;}
 						let x0=lv[i0],y0=lv[i0+1];
@@ -2012,7 +2211,7 @@ class DrawPath {
 						dx1/=mag;dy1/=mag;
 						for (let j=closed?0:2;j<li;j+=2) {
 							let k=side?li-2-j:j;
-							let dx0=dx1,dy0=dy1;
+							let dx0=dx1,dy0=dy1,mag0=mag+maxext;
 							x0=x1;x1=lv[k  ];dx1=x1-x0;
 							y0=y1;y1=lv[k+1];dy1=y1-y0;
 							mag=Math.sqrt(dx1*dx1+dy1*dy1);
@@ -2021,16 +2220,17 @@ class DrawPath {
 							let dot=dx0*dx1+dy0*dy1;
 							let den=dx0*dy1-dy0*dx1;
 							let u=dot>0?0:maxext;
-							if (den<-1e-5 || den>1e-5) {u=(dot-1)*rad/den;}
+							if (den<-1e-5 || den>1e-5) {u=(dot-1)*off/den;}
 							// Miter if we need to.
-							if (u<=-maxext || u>=maxext) {
-								u=u<0?-maxext:maxext;
-								out.lineto(x0-dy0*rad+dx0*u,y0+dx0*rad+dy0*u);
+							if (u<=-mag0 || u>=maxext) {
+								u=u<0?-mag0:maxext;
+								out.lineto(x0-dy0*off+dx0*u,y0+dx0*off+dy0*u);
 							}
-							out.lineto(x0-dy1*rad-dx1*u,y0+dx1*rad-dy1*u);
+							out.lineto(x0-dy1*off-dx1*u,y0+dx1*off-dy1*u);
 						}
-						if (side || closed) {out.close();}
+						if (closed) {out.close();}
 					}
+					out.close();
 				}
 				closed=0;
 				li=0;
@@ -2089,6 +2289,7 @@ class DrawPath {
 
 	pointinside(point,trans) {
 		// Test if a point is in a path.
+		// Arrange equations so py in [y[i],y[i+1]) is always used.
 		let vidx=this.vertidx;
 		if (!vidx) {return false;}
 		// Put the point in path-space.
@@ -2097,65 +2298,65 @@ class DrawPath {
 			if (!(trans instanceof Transform)) {trans=new Transform(trans);}
 			let mat=trans.mat,vec=trans.vec;
 			let det=mat[0]*mat[3]-mat[1]*mat[2];
-			if (!(det<-1e-10 || det>1e-10)) {return false;}
 			let tx=px-vec[0],ty=py-vec[1];
 			px=(tx*mat[3]-ty*mat[1])/det;
 			py=(ty*mat[0]-tx*mat[2])/det;
 		}
-		if (px<this.minx || px>this.maxx || py<this.miny || py>this.maxy) {return false;}
-		let p3x=0,p3y=0,movex=0,movey=0;
+		if (!(px>=this.minx && px<=this.maxx && py>=this.miny && py<=this.maxy)) {return false;}
+		let x3=0,y3=0,movex=0,movey=0;
 		let parity=0;
 		let varr=this.vertarr;
 		let intr=[0,0,0];
 		for (let i=0;i<=vidx;i++) {
 			let v=varr[i<vidx?i:0];
-			let p0x=p3x,p0y=p3y;
-			p3x=v.x-px;
-			p3y=v.y-py;
-			let p1x=p3x,p1y=p3y;
+			let x0=x3,x1=x3=v.x-px,x2;
+			let y0=y3,y1=y3=v.y-py,y2;
 			if (v.type!==DrawPath.CURVE) {
+				// Close any unclosed subpaths.
 				if (v.type===DrawPath.MOVE) {
-					// Close any unclosed subpaths.
-					p1x=movex;movex=p3x;
-					p1y=movey;movey=p3y;
+					x1=movex;movex=x3;
+					y1=movey;movey=y3;
 				}
 				// Line test.
-				if ((p0y<0)!==(p1y<0)) {parity+=(p0y>p1y)-(p0x*p1y<p1x*p0y);}
+				if ((y0<=0 && y1>0) || (y0>=0 && y1<0)) {
+					let u=y0/(y0-y1),x=(1-u)*x0+u*x1;
+					if (x<=0) {parity+=y0>y1?1:-1;}
+				}
 				continue;
 			}
-			// Find all u where y(u)=py.
-			v=varr[++i];let p2x=v.x-px,p2y=v.y-py;
-			v=varr[++i];p3x=v.x-px;p3y=v.y-py;
-			if (!(((p0y<0)+(p1y<0)+(p2y<0)+(p3y<0))&3)) {continue;}
-			let q1x=3*(p1x-p0x),q2x=3*(p0x+p2x-2*p1x),q3x=p3x-p0x+3*(p1x-p2x);
-			let q1y=3*(p1y-p0y),q2y=3*(p0y+p2y-2*p1y),q3y=p3y-p0y+3*(p1y-p2y);
-			// 3 possible solutions between [0,1] and dy(u)=0.
+			// Find all u where y(u)=0, then check x(u)<=0.
+			// First find the 3 intervals dy(u) can change signs.
+			v=varr[++i];x2=v.x-px;y2=v.y-py;
+			v=varr[++i];x3=v.x-px;y3=v.y-py;
 			let r=1;
-			let u0=1,y0=p3y,tmp=0;
-			let disc=q2y*q2y-3*q3y*q1y;
+			let d0=y1-y0,d1=y1-y2,d2=d0+d1,d3=y3-y0+3*d1;
+			let disc=d2*d2-d0*d3;
 			if (disc>=0) {
 				disc=Math.sqrt(disc);
-				let a=(-q2y-disc)/(3*q3y);
-				let b=(-q2y+disc)/(3*q3y);
-				if (a>b) {tmp=a;a=b;b=tmp;}
+				disc=d3<0?-disc:disc;
+				let a=(d2-disc)/d3;
+				let b=(d2+disc)/d3;
 				if (a>0 && a<1) {intr[r++]=a;}
 				if (b>0 && b<1) {intr[r++]=b;}
 			}
-			// Binary search for y(u)=py.
+			// Binary search each interval for y(u)=0.
+			let u0=1,z0=y3;
 			while (r>0) {
-				let h=u0,l=u0=intr[--r];
-				let y1=y0;y0=p0y+u0*(q1y+u0*(q2y+u0*q3y));
-				if ((y0<0)===(y1<0)) {continue;}
-				if (y0>y1) {l=h;h=u0;}
-				for (let j=0;j<32;j++) {
-					let u=(l+h)*0.5,y=p0y+u*(q1y+u*(q2y+u*q3y));
-					if (y<0) {l=u;} else {h=u;}
+				let h=u0,l=u0=intr[--r],w=1-l;
+				let z1=z0;z0=w*(w*w*y0+l*(w*y1+l*y2)*3)+l*l*l*y3;
+				if (!((z0<=0 && z1>0) || (z0>=0 && z1<0))) {continue;}
+				if (z0>z1) {l=h;h=u0;}
+				for (let j=0;j<48;j++) {
+					let u=(l+h)*0.5;w=1-u;
+					let y=w*(w*w*y0+u*(w*y1+u*y2)*3)+u*u*u*y3;
+					if (y>0) {h=u;} else {l=u;}
 				}
-				let x=p0x+l*(q1x+l*(q2x+l*q3x));
-				if (x<0) {parity+=y0>y1?1:-1;}
+				w=1-l;
+				let x=w*(w*w*x0+l*(w*x1+l*x2)*3)+l*l*l*x3;
+				if (x<=0) {parity+=z0>z1?1:-1;}
 			}
 		}
-		return parity && ((parity>0)===(this.area>0));
+		return (this.area<0?-parity:parity)>0;
 	}
 
 }
@@ -2431,7 +2632,7 @@ class DrawFont {
 		this.unknown=undefined;
 		let idx=0,len=fontdef.length;
 		function token(eol) {
-			let c=0;
+			let c;
 			while (idx<len && (c=fontdef.charCodeAt(idx))<=32 && c!==10) {idx++;}
 			let i=idx;
 			while (idx<len && fontdef.charCodeAt(idx)>eol) {idx++;}
@@ -2579,36 +2780,30 @@ export class Draw {
 	}
 
 
-	rgbatoint(r,g,b,a=255) {
+	rgbatoint(r,g,b,a) {
 		// Convert an RGBA array to a int regardless of endianness.
-		if (g===undefined) {
-			if (r instanceof Array) {
-				a=r[3]??255;b=r[2]??255;g=r[1]??255;r=r[0]??255;
-			} else if (r instanceof Object) {
-				a=r.a??255;b=r.b??255;g=r.g??255;r=r.r??255;
+		if (r!==undefined && g===undefined) {
+			if (isNaN(r)) {
+				a=r[3];b=r[2];g=r[1];r=r[0];
 			} else {
-				a=(r>>>0)&255;b=(r>>>8)&255;g=(r>>>16)&255;r>>>=24;
+				a=(r>>> 0)&255;b=(r>>>8)&255;
+				g=(r>>>16)&255;r>>>=24;
 			}
 		}
-		let tmp=this.rgba32[0];
-		let rgba=this.rgba;
-		rgba[0]=r>0?(r<255?(r|0):255):0;
-		rgba[1]=g>0?(g<255?(g|0):255):0;
-		rgba[2]=b>0?(b<255?(b|0):255):0;
-		rgba[3]=a>0?(a<255?(a|0):255):0;
-		rgba=this.rgba32[0];
-		this.rgba32[0]=tmp;
-		return rgba;
+		let s=this.rgbashift,ret=0;
+		for (let i=0;i<4;i++) {
+			ret|=(r<255?(r>0?r+0.5:0):255)<<s[i];
+			r=g;g=b;b=a;
+		}
+		return ret>>>0;
 	}
 
 
-	inttorgba(i) {
-		let rgba32=this.rgba32;
-		let tmp=rgba32[0];
-		rgba32[0]=i;
-		let rgba=this.rgba.slice();
-		rgba32[0]=tmp;
-		return rgba;
+	inttorgba(i,ret) {
+		let s=this.rgbashift;
+		ret=ret??[0,0,0,0];
+		for (let j=0;j<4;j++) {ret[j]=(i>>>s[j])&255;}
+		return ret;
 	}
 
 
@@ -2697,44 +2892,40 @@ export class Draw {
 		//                  '.   .'
 		//                    '.'
 		//
-		if (trans===undefined) {trans=this.deftrans;}
-		else if (!(trans instanceof Transform)) {trans=new Transform(trans);}
+		trans=trans??this.deftrans;
+		if (!(trans instanceof Transform)) {trans=new Transform(trans);}
 		let dstimg=this.img;
 		let dstw=dstimg.width,dsth=dstimg.height;
 		let srcw=srcimg.width,srch=srcimg.height;
-		const rnd0=1e-6,rnd1=1-rnd0;
 		// src->dst transformation.
 		let matxx=trans.mat[0],matxy=trans.mat[1],matx=trans.vec[0]+offx;
 		let matyx=trans.mat[2],matyy=trans.mat[3],maty=trans.vec[1]+offy;
 		let det=matxx*matyy-matxy*matyx;
-		let alpha=det*0.5*this.rgba[3]/(255*255);
-		if (!(srcw*srch*(alpha>0?alpha:-alpha)>1e-8 && dstw && dsth)) {return;}
+		let alpha=det*this.rgba[3]/(2*255*255);
+		if (!(srcw*srch*(alpha>0?alpha:-alpha)>8e-6 && dstw>0 && dsth>0)) {return;}
 		// dst->src transformation.
 		let invxx= matyy/det,invxy=-matxy/det,invx=-matx*invxx-maty*invxy;
 		let invyx=-matyx/det,invyy= matxx/det,invy=-matx*invyx-maty*invyy;
 		// Check if trans(src) and dst AABB overlap. Calculate y intercepts.
 		matxx*=srcw;matxy*=srch;
 		matyx*=srcw;matyy*=srch;
-		let min=Infinity,max=-Infinity;
+		let min=dsth,max=0;
 		let vx=matx,vy=maty;
 		for (let i=1;i<16;i+=i) {
-			let x0=vx,y0=vy;
-			vx=((3&i)?matxx:0)+((6&i)?matxy:0)+matx;
-			vy=((3&i)?matyx:0)+((6&i)?matyy:0)+maty;
-			let x1=vx,y1=vy;
+			let x0=vx,x1=vx=((i&3)?matxx:0)+((i&6)?matxy:0)+matx;
+			let y0=vy,y1=vy=((i&3)?matyx:0)+((i&6)?matyy:0)+maty;
 			if (x0>x1) {x1=x0;x0=vx;y1=y0;y0=vy;}
-			if (!(x0<dstw && x1>=0)) {continue;}
-			let dx=x1-x0,dy=y1-y0;
-			y0+=x0<0?-(x0/dx)*dy:0;
-			y1+=x1>dstw?((dstw-x1)/dx)*dy:0;
+			if (!(x0<dstw && x1>0)) {continue;}
+			let dx=x1-x0,dy=y1-y0,xw=x1-dstw;
+			y0-=x0<0?(x0/dx)*dy:0;
+			y1-=xw>0?(xw/dx)*dy:0;
 			if (y0>y1) {x0=y0;y0=y1;y1=x0;}
 			min=min<y0?min:y0;
 			max=max>y1?max:y1;
 		}
-		min+=rnd0;max+=rnd1;
-		if (!(min<dsth && max>=1)) {return;}
+		if (!(min<dsth && max>0)) {return;}
 		let dstminy=min>0?~~min:0;
-		let dstmaxy=max<dsth?~~max:dsth;
+		let dstmaxy=max<dsth?Math.ceil(max):dsth;
 		// Precompute pixel AABB offsets.
 		let pixminx=(invxx<0?invxx:0)+(invxy<0?invxy:0);
 		let pixminy=(invyx<0?invyx:0)+(invyy<0?invyy:0);
@@ -2746,78 +2937,65 @@ export class Draw {
 		let srcdata=srcimg.data32;
 		for (let dsty=dstminy;dsty<dstmaxy;dsty++) {
 			// Calculate dst x bounds for the row.
-			min=Infinity;max=-Infinity;
+			min=dstw;max=0;
 			vx=matx;vy=maty-dsty;
 			for (let i=1;i<16;i+=i) {
-				let x0=vx,y0=vy;
-				vx=((3&i)?matxx:0)+((6&i)?matxy:0)+matx;
-				vy=((3&i)?matyx:0)+((6&i)?matyy:0)+maty-dsty;
-				let x1=vx,y1=vy;
+				let x0=vx,x1=vx=((i&3)?matxx:0)+((i&6)?matxy:0)+matx;
+				let y0=vy,y1=vy=((i&3)?matyx:0)+((i&6)?matyy:0)+maty-dsty;
 				if (y0>y1) {x1=x0;x0=vx;y1=y0;y0=vy;}
-				if (y0>=1 || y1<=0) {continue;}
-				let dx=x1-x0,dy=y1-y0,dxy=dx/dy;
-				let y0x=x0-y0*dxy,y1x=y0x+dxy;
-				x0=y0>0?x0:y0x;
-				x1=y1<1?x1:y1x;
+				if (!(y0<1 && y1>0)) {continue;}
+				let dx=x1-x0,dy=y1-y0,yh=y1-1;
+				x0-=y0<0?(y0/dy)*dx:0;
+				x1-=yh>0?(yh/dy)*dx:0;
 				if (x0>x1) {y0=x0;x0=x1;x1=y0;}
 				min=min<x0?min:x0;
 				max=max>x1?max:x1;
 			}
-			min+=rnd0;max+=rnd1;
 			let dstminx=min>0?~~min:0;
-			let dstmaxx=max<dstw?~~max:dstw;
-			let dstrow=dsty*dstw;
+			let dstmaxx=max<dstw?Math.ceil(max):dstw;
 			for (let dstx=dstminx;dstx<dstmaxx;dstx++) {
-				// Project the dst pixel to src and calculate AABB.
-				let srcx0=dstx*invxx+dsty*invxy+invx;
-				let srcy0=dstx*invyx+dsty*invyy+invy;
-				min=srcx0+pixminx;let srcminx=min>0?~~min:0;
-				min=srcy0+pixminy;let srcminy=min>0?~~min:0;
-				max=srcy0+pixmaxy;let srcmaxy=max<srch?Math.ceil(max):srch;
+				// Project the dst pixel to src and estimate the AABB.
+				let invx0=dstx*invxx+dsty*invxy+invx;
+				let invy0=dstx*invyx+dsty*invyy+invy;
+				min=invx0+pixminx;let srcminx=min>0?~~min:0;
+				min=invy0+pixminy;let srcminy=min>0?~~min:0;
+				max=invy0+pixmaxy;let srcmaxy=max<srch?Math.ceil(max):srch;
 				// Iterate over src rows.
 				let sa=0,sr=0,sg=0,sb=0;
-				let xr=invxx,xi=invxy;
-				let yr=invyx,yi=invyy;
 				for (let srcy=srcminy;srcy<srcmaxy;srcy++) {
 					// Sum the src pixels.
-					let srcrow=srcy*srcw;
 					for (let srcx=srcminx;srcx<srcw;srcx++) {
-						let sx=srcx0-srcx,sy=srcy0-srcy,area=0;
-						min=srcw;max=-1;
-						for (let i=0;i<4;i++) {
+						min=srcw;max=0;
+						let sx=invx0-srcx,sy=invy0-srcy,srcx0=sx,srcy0=sy,area=0;
+						for (let i=1;i<16;i+=i) {
 							// Calculate transformed pixel vertices.
 							let sign=alpha;
-							let dx=xr,dy=yr;
-							let x0=sx,y0=sy;
-							sx+=dx;xr=xi;xi=-dx;
-							sy+=dy;yr=yi;yi=-dy;
-							let x1=sx,y1=sy;
-							if (y0>y1) {sign=-sign;x1=x0;x0=sx;y1=y0;y0=sy;}
-							if (y0>=1 || y1<=0) {continue;}
+							let x0=sx,x1=sx=((i&3)?invxx:0)+((i&6)?invxy:0)+srcx0;
+							let y0=sy,y1=sy=((i&3)?invyx:0)+((i&6)?invyy:0)+srcy0;
+							if (y0>y1) {x1=x0;x0=sx;y1=y0;y0=sy;sign=-sign;}
+							if (!(y0<1 && y1>0)) {continue;}
 							// Clip to unit row.
-							let dxy=dx/dy;
-							let y0x=x0-y0*dxy;
-							if (y0<0) {y0=0;x0=y0x;}
-							if (y1>1) {y1=1;x1=y0x+dxy;}
-							if (x0>x1) {let tmp=x0;x0=x1;x1=tmp;dx=-dx;}
+							let dx=x1-x0,dy=y1-y0,yh=y1-1;
+							if (y0<0) {x0-=(y0/dy)*dx;y0=0;}
+							if (yh>0) {x1-=(yh/dy)*dx;y1=1;}
+							if (x0>x1) {yh=x0;x0=x1;x1=yh;dx=-dx;}
 							min=min<x0?min:x0;
 							max=max>x1?max:x1;
 							// Calculate area to the right.
 							if (x1<1) {
 								// Vertical line or last pixel.
-								let tmp=x1>0?-(x1*x1/dx)*dy*sign:0;
-								let h=(y0-y1)*sign;
-								tmp=x0>=0?(x0+x1)*h:tmp;
-								area+=h+h-tmp;
+								let h=y1-y0,tmp=x1>0?(x1*x1/dx)*dy:0;
+								area-=(h+h-(x0<0?tmp:(x1+x0)*h))*sign;
 							} else if (x0<1) {
-								area-=((x0>0?(1-x0)*(1-x0):(1-2*x0))/dx)*dy*sign;
+								x1=1-x0;
+								area-=((x0>0?x1*x1:x1-x0)/dx)*dy*sign;
 							}
 						}
 						// Skip pixels if we are too far left or right.
 						if (max<=0) {break;}
 						if (min>=1) {srcx+=(~~min)-1;continue;}
 						// Scale pixel color by the area and premultiply alpha.
-						let col=srcdata[srcrow+srcx];
+						let col=srcdata[srcy*srcw+srcx];
 						let smul=area*((col>>>ashift)&255);
 						sr+=smul*((col>>>rshift)&255);
 						sg+=smul*((col>>>gshift)&255);
@@ -2827,18 +3005,18 @@ export class Draw {
 					}
 				}
 				// Blend with dst. Note alpha*det already averages the src colors.
-				if (sa>1e-5) {
+				if (sa>8e-6) {
 					// a = sa + da*(1-sa)
 					// c = (sc*sa + dc*da*(1-sa)) / a
 					sa=sa<1?sa:1;
-					let pix=dstrow+dstx;
+					let pix=dsty*dstw+dstx;
 					let col=dstdata[pix];
 					let dmul=(((col>>>ashift)&255)*0.003921569)*(1-sa);
-					let a=sa+dmul,adiv=1.001/a;
-					let da=a*255.255;
-					let dr=(sr+dmul*((col>>>rshift)&255))*adiv;
-					let dg=(sg+dmul*((col>>>gshift)&255))*adiv;
-					let db=(sb+dmul*((col>>>bshift)&255))*adiv;
+					let a=sa+dmul;
+					let da=a*255+0.5;a=1/a;
+					let dr=(sr+dmul*((col>>>rshift)&255))*a+0.5;
+					let dg=(sg+dmul*((col>>>gshift)&255))*a+0.5;
+					let db=(sb+dmul*((col>>>bshift)&255))*a+0.5;
 					dstdata[pix]=(da<<ashift)|(dr<<rshift)|(dg<<gshift)|(db<<bshift);
 				}
 			}
@@ -2956,10 +3134,9 @@ export class Draw {
 	fillextend() {
 		// Declaring line objects this way allows engines to optimize their structs.
 		this.tmpline.push({
-			sort:0,
+			next:0,
 			x0:0,y0:0,
-			x1:0,y1:0,
-			x2:0,y2:0
+			x1:0,y1:0
 		});
 	}
 
@@ -2968,56 +3145,54 @@ export class Draw {
 		// Fills the current path.
 		//
 		// Preprocess the lines and curves. Use a binary heap to dynamically sort lines.
-		// Keep JS as simple as possible to be efficient. Keep micro optimization in WASM.
-		// ~~x = fast floor(x)
-		if (path===undefined) {path=this.defpath;}
-		if (trans===undefined) {trans=this.deftrans;}
-		else if (!(trans instanceof Transform)) {trans=new Transform(trans);}
+		// Keep as simple as possible to be efficient. Put micro optimization in WASM.
+		path =path ??this.defpath;
+		trans=trans??this.deftrans;
+		if (!(trans instanceof Transform)) {trans=new Transform(trans);}
 		// Screenspace transformation.
-		let matxx=trans.mat[0],matxy=trans.mat[1],matx=trans.vec[0];
-		let matyx=trans.mat[2],matyy=trans.mat[3],maty=trans.vec[1];
-		let det=(matxx*matyy-matxy*matyx)*path.area;
-		const curvemaxdist2=0.02;
-		let iw=this.img.width,ih=this.img.height;
-		let alpha=this.rgba[3]/255.0;
-		let amul=det<0?-alpha:alpha;
-		if (path.vertidx<3 || iw<1 || ih<1 || det*amul<1e-6) {return;}
+		let mat=trans.mat;
+		let matxx=mat[0],matxy=mat[1],matx=trans.vec[0];
+		let matyx=mat[2],matyy=mat[3],maty=trans.vec[1];
+		let det=matxx*matyy-matxy*matyx;
 		// Check if trans(path) and image AABB overlap. Calculate y intercepts.
-		let min=Infinity,max=-Infinity;
-		let vx=0,vy=0;
-		for (let i=0;i<5;i++) {
-			let w=((i+1)&2)?path.maxx:path.minx;
-			let h=((i  )&2)?path.maxy:path.miny;
-			let x0=vx,y0=vy;
-			vx=w*matxx+h*matxy+matx;
-			vy=w*matyx+h*matyy+maty;
-			let x1=vx,y1=vy;
+		let imgw=this.img.width,imgh=this.img.height;
+		let alpha=this.rgba[3]/255,amul=det<0?-alpha:alpha;
+		let w0=path.minx,w1=path.maxx;
+		let h0=path.miny,h1=path.maxy;
+		let cover=(w1-w0)*(h1-h0)*det*amul;
+		if (!(path.vertidx>2 && imgw>0 && imgh>0 && cover>8e-6 && alpha>8e-6)) {return;}
+		let vx=w0*matxx+h0*matxy+matx;
+		let vy=w0*matyx+h0*matyy+maty;
+		let miny=imgh,maxy=0;
+		for (let i=1;i<16;i+=i) {
+			let w=(3&i)?w1:w0;
+			let h=(6&i)?h1:h0;
+			let x0=vx,x1=vx=w*matxx+h*matxy+matx;
+			let y0=vy,y1=vy=w*matyx+h*matyy+maty;
 			if (x0>x1) {x1=x0;x0=vx;y1=y0;y0=vy;}
-			let dx=x1-x0,dy=y1-y0;
-			if (!(dx>=0 && dy===dy)) {return;}
-			if (!i || x0>=iw || x1<0) {continue;}
-			y0+=x0<0?-(x0/dx)*dy:0;
-			y1+=x1>iw?((iw-x1)/dx)*dy:0;
-			if (y0>y1) {x0=y0;y0=y1;y1=x0;}
-			min=min<y0?min:y0;
-			max=max>y1?max:y1;
+			if (!(x0<imgw && x1>0)) {continue;}
+			let dx=x1-x0,dy=y1-y0,xw=x1-imgw;
+			y0-=x0<0?(x0/dx)*dy:0;
+			y1-=xw>0?(xw/dx)*dy:0;
+			if (y0>y1) {h=y0;y0=y1;y1=h;}
+			miny=miny<y0?miny:y0;
+			maxy=maxy>y1?maxy:y1;
 		}
-		if (!(min<ih && max>0)) {return;}
-		let pminy=min>0?~~min:0;
-		let pmaxy=max<ih?Math.ceil(max):ih;
+		if (!(miny<imgh && maxy>0)) {return;}
+		miny=miny>0?miny:0;
+		maxy=maxy<imgh?maxy:imgh;
 		// Loop through the path nodes.
 		let lr=this.tmpline,lrcnt=lr.length,lcnt=0;
-		let movex=0,movey=0;
-		let p2x=0,p2y=0,p3x=0,p3y=0;
+		let subidx=0,subbnd=0;
+		let movex=0,movey=0,x3=0,y3=0;
 		let varr=path.vertarr;
 		let vidx=path.vertidx;
 		for (let i=0;i<=vidx;i++) {
 			let v=varr[i<vidx?i:0];
 			let type=v.type;
-			let p0x=p3x,p0y=p3y;
-			p3x=v.x*matxx+v.y*matxy+matx;
-			p3y=v.x*matyx+v.y*matyy+maty;
-			let p1x=p3x,p1y=p3y;
+			let x0=x3,x1=x3=v.x*matxx+v.y*matxy+matx,x2;
+			let y0=y3,y1=y3=v.x*matyx+v.y*matyy+maty,y2;
+			subbnd|=(x0>0?1:0)|(x0<imgw?2:0)|(y0>miny?4:0)|(y0<maxy?8:0);
 			// Add a basic line.
 			if (lrcnt<=lcnt) {
 				this.fillextend();
@@ -3027,222 +3202,195 @@ export class Draw {
 			if (type!==DrawPath.CURVE) {
 				if (type===DrawPath.MOVE) {
 					// Close any unclosed subpaths.
-					p1x=movex;movex=p3x;
-					p1y=movey;movey=p3y;
+					x1=movex;movex=x3;
+					y1=movey;movey=y3;
+					// If the subpath isn't on screen, remove it.
+					lcnt=subbnd<15?subidx:lcnt;
+					subidx=lcnt;
+					subbnd=0;
 				}
-				l.sort=0;
-				l.x0=p0x;l.y0=p0y;
-				l.x1=p1x;l.y1=p1y;
-				if (p1y===p0y) {lcnt--;}
+				l.x0=x0;l.y0=y0;
+				l.x1=x1;l.y1=y1;
 				continue;
 			}
 			// Linear decomposition of curves.
-			v=varr[++i];p2x=v.x*matxx+v.y*matxy+matx;p2y=v.x*matyx+v.y*matyy+maty;
-			v=varr[++i];p3x=v.x*matxx+v.y*matxy+matx;p3y=v.x*matyx+v.y*matyy+maty;
-			let next=-1,next0=0;
+			v=varr[++i];x2=v.x*matxx+v.y*matxy+matx;y2=v.x*matyx+v.y*matyy+maty;
+			v=varr[++i];x3=v.x*matxx+v.y*matxy+matx;y3=v.x*matyx+v.y*matyy+maty;
+			let next=-1;
+			let x4=x0,y4=y0,u0=0,u1=1;
+			let a4=x0,b4=y0,a5=x1,b5=y1;
 			while (true) {
-				// The curve will stay inside the bounding box of [p0,p1,p2,p3].
-				// If the subcurve is outside the image, stop subdividing.
-				if (next===next0) {
-					l.sort=0;
-					l.x0=p0x;l.y0=p0y;
-					l.x1=p3x;l.y1=p3y;
-					if (next<0) {break;}
-					l=lr[next];
-					next=l.sort;
-					p0x=p3x;p1x=l.x0;p2x=l.x1;p3x=l.x2;
-					p0y=p3y;p1y=l.y0;p2y=l.y1;p3y=l.y2;
+				// Given u0 and u1, calculate control points (p5,p6) and endpoint p7.
+				let v0=1-u0,v1=1-u1,a6,a7,a8,b6,b7,b8;
+				a6=v1*x0+u1*x1;a7=v1*x1+u1*x2;a8=v1*x2+u1*x3;
+				b6=v1*y0+u1*y1;b7=v1*y1+u1*y2;b8=v1*y2+u1*y3;
+				a6=v1*a6+u1*a7;a7=v1*a7+u1*a8;
+				b6=v1*b6+u1*b7;b7=v1*b7+u1*b8;
+				let x5=v1*a4+u1*a5,y5=v1*b4+u1*b5;
+				let x6=v0*a6+u0*a7,y6=v0*b6+u0*b7;
+				let x7=v1*a6+u1*a7,y7=v1*b6+u1*b7;
+				if (u1>=1) {x7=x3;y7=y3;}
+				// If the subcurve is inside the image and u1-u0 hasn't collapsed, subdivide.
+				if ((y4>miny || y5>miny || y6>miny || y7>miny)
+				&&  (y4<maxy || y5<maxy || y6<maxy || y7<maxy)
+				&&  (x4<imgw || x5<imgw || x6<imgw || x7<imgw)
+				&&  (x4>0 || x5>0 || x6>0 || x7>0) && u1-u0>1e-4) {
+					// Test if both control points are close to the line p4->p7.
+					let dx=x7-x4,dy=y7-y4;
+					let lx=x5-x4,ly=y5-y4;
+					let d=dx*dx+dy*dy;
+					let u=dx*lx+dy*ly;
+					u=u>0?(u<d?u/d:1):0;
+					lx-=dx*u;ly-=dy*u;
+					let a=lx*lx+ly*ly;
+					lx=x6-x4;ly=y6-y4;
+					u=dx*lx+dy*ly;
+					u=u>0?(u<d?u/d:1):0;
+					lx-=dx*u;ly-=dy*u;
+					let b=lx*lx+ly*ly;
+					// Continue subdividing.
+					d=(a>b || !(a===a))?a:b;
+					if (d>0.02) {
+						if (lrcnt<=lcnt) {
+							this.fillextend();
+							lrcnt=lr.length;
+						}
+						let m=lr[lcnt];
+						m.next=next;
+						next=lcnt++;
+						m.x0=u1;
+						u1=(u0+u1)*0.5;
+						continue;
+					}
 				}
-				next0=next;
-				if ((p0x<=0 && p1x<=0 && p2x<=0 && p3x<=0) || (p0x>=iw && p1x>=iw && p2x>=iw && p3x>=iw) ||
-				    (p0y<=0 && p1y<=0 && p2y<=0 && p3y<=0) || (p0y>=ih && p1y>=ih && p2y>=ih && p3y>=ih)) {
-					continue;
-				}
-				// Test if both control points are close to the line p0->p3.
-				// Clamp to ends and filter degenerates.
-				let dx=p3x-p0x,dy=p3y-p0y,den=dx*dx+dy*dy;
-				let lx=p1x-p0x,ly=p1y-p0y;
-				let u=dx*lx+dy*ly;
-				u=u>0?(u<den?u/den:1):0;
-				lx-=dx*u;ly-=dy*u;
-				let d1=lx*lx+ly*ly;
-				lx=p2x-p0x;ly=p2y-p0y;
-				u=dx*lx+dy*ly;
-				u=u>0?(u<den?u/den:1):0;
-				lx-=dx*u;ly-=dy*u;
-				let d2=lx*lx+ly*ly;
-				d1=(d1>d2 || !(d1===d1))?d1:d2;
-				if (!(d1>curvemaxdist2 && d1<Infinity)) {continue;}
-				// Split the curve in half. [p0,p1,p2,p3] = [p0,l1,l2,ph] + [ph,r1,r2,p3]
-				if (lrcnt<=lcnt) {
-					this.fillextend();
-					lrcnt=lr.length;
-				}
-				let t1x=(p1x+p2x)*0.5,t1y=(p1y+p2y)*0.5;
-				let r2x=(p2x+p3x)*0.5,r2y=(p2y+p3y)*0.5;
-				let r1x=(t1x+r2x)*0.5,r1y=(t1y+r2y)*0.5;
-				let n=lr[lcnt];
-				n.sort=next;
-				n.x0=r1x;n.x1=r2x;n.x2=p3x;
-				n.y0=r1y;n.y1=r2y;n.y2=p3y;
-				p1x=(p0x+p1x)*0.5;p1y=(p0y+p1y)*0.5;
-				p2x=(p1x+t1x)*0.5;p2y=(p1y+t1y)*0.5;
-				p3x=(p2x+r1x)*0.5;p3y=(p2y+r1y)*0.5;
-				next=lcnt++;
+				// Commit this segment of the curve.
+				subbnd|=(x4>0?1:0)|(x4<imgw?2:0)|(y4>miny?4:0)|(y4<maxy?8:0);
+				l.x0=x4;l.y0=y4;
+				l.x1=x7;l.y1=y7;
+				if (next<0) {break;}
+				l=lr[next];
+				next=l.next;
+				u0=u1;u1=l.x0;
+				x4=x7;y4=y7;
+				a4=a6;b4=b6;
+				a5=a7;b5=b7;
 			}
 		}
+		if (!lcnt) {return;}
 		// Init blending.
-		let ashift=this.rgbashift[3],amask=(255<<ashift)>>>0;
-		let maskl=(0x00ff00ff&~amask)>>>0,maskh=(0xff00ff00&~amask)>>>0;
-		let colrgb=(this.rgba32[0]|amask)>>>0;
-		let coll=(colrgb&maskl)>>>0,colh=(colrgb&maskh)>>>0,colh8=colh>>>8;
+		let shift=this.rgbashift;
+		let rshift=shift[0],gshift=shift[1],bshift=shift[2],ashift=shift[3];
+		let fill=this.rgba32[0]|(255<<ashift);
+		let rmul=this.rgba[0],gmul=this.rgba[1],bmul=this.rgba[2];
+		amul=path.area<0?-amul:amul;
 		// Process the lines row by row.
-		let p=0,pmax=pmaxy*iw,y=0;
-		let pnext=pminy*iw,prow=0;
-		let area=0,areadx1=0;
+		let py=0,prow=0,pmax=Math.ceil(maxy)*imgw;
+		let lnext=(~~miny)*imgw,heap=lcnt-1;
+		let areacon=0;
 		let imgdata=this.img.data32;
-		while (true) {
-			if (p>=prow) {
-				p=pnext;
-				if (p>=pmax || lcnt<1) {break;}
-				y=~~(p/iw);
-				prow=y*iw+iw;
-				area=0;
-				areadx1=0;
+		while (lnext<pmax) {
+			let pix=lnext;
+			if (pix>=prow) {
+				py=~~(pix/imgw);
+				prow=py*imgw+imgw;
+				areacon=0;
 			}
-			let areadx2=0;
-			while (p>=pnext) {
-				// fx0  fx0+1                          fx1  fx1+1
-				//  +-----+-----+-----+-----+-----+-----+-----+
-				//  |                              .....----  |
-				//  |               .....-----'''''           |
-				//  | ....-----'''''                          |
-				//  +-----+-----+-----+-----+-----+-----+-----+
-				//   first  dyx   dyx   dyx   dyx   dyx  last   tail
-				//
-				// Orient upwards, then clip y to [0,1].
-				let l=lr[0];
+			let areatmp=0;
+			let px=pix-prow+imgw;
+			while (pix>=lnext) {
+				// Calculate the area of overlap and where to sort the line.
+				// +---------+----/----+---------+
+				// |         |   /.....|         |
+				// |         |  /......|         |
+				// |         | /.......|         |
+				// +---------+/--------+---------+
+				let l=lr[heap];
 				let x0=l.x0,y0=l.y0;
 				let x1=l.x1,y1=l.y1;
-				let sign=amul,tmp=0;
+				let next=pmax;
+				let sign=amul,u;
 				if (y0>y1) {
 					sign=-sign;
-					tmp=x0;x0=x1;x1=tmp;
-					tmp=y0;y0=y1;y1=tmp;
+					u=x0;x0=x1;x1=u;
+					u=y0;y0=y1;y1=u;
 				}
-				// Calculate row and col.
-				let sort=prow-iw,c0=p-sort,c1=c0+1;
-				let r0=y0<ih?~~y0:ih;
-				r0=y0>y?r0:y;
-				let r1=r0+1,r2=r0+2;
-				// Clamp y to row. Ensure consecutive rows use the same calculations.
-				let dx=x1-x0,dy=y1-y0,nx=x1;
-				if (dy>1) {
-					// Large numbers.
-					let dxy=dx/dy,y0x=x0-y0*dxy;
-					if (y1>r2) {nx=y0x+r2*dxy;}
-					if (y1>r1) {x1=y0x+r1*dxy;y1=r1;}
-					if (y0<r0) {x0=y0x+r0*dxy;y0=r0;}
-				} else {
-					// Small numbers.
-					if (y1>r2) {nx=x0-((y0-r2)/dy)*dx;}
-					if (y1>r1) {x1=x0-((y0-r1)/dy)*dx;y1=r1;}
-					if (y0<r0) {x0=x0-((y0-r0)/dy)*dx;y0=r0;}
-				}
-				nx=nx<x1?nx:x1;
-				if (x0>x1) {dx=-dx;tmp=x0;x0=x1;x1=tmp;}
-				dy*=sign;let dyx=dy/dx;dy*=0.5;
-				if (!(y1>r0 && dyx!==0)) {
-					// Above or degenerate.
-					sort=pmax;
-				} else if (x0>=c1 || r0>y) {
-					// Below or to the left.
-					nx=x0;
-					sort=r0*iw;
-				} else if (x1<=c1) {
-					// Vertical line or last pixel.
-					let t0=x1-c0,t1=x1-c1;
-					tmp=x1>c0?-(t0*t0/dx)*dy:0;
-					if (c0>1 && x0<c0-1) {
-						areadx1+=dyx;
-						area+=((x1>c0?t1*t1:-t0-t1)/dx)*dy;
+				if (py<y1 && y0<maxy && y0<y1) {
+					// Find the bottom of the line.
+					let ny=y0>py?~~y0:py,r1=ny+1,r2=ny+2,nx=px+1;
+					// Clip to the row. For large coordinates, use the closest endpoint to imgh/2.
+					let dx=x1-x0,dy=y1-y0;
+					let bx=x0,by=y0,x2=x1,y2=y1;
+					if (y0+y1<imgh) {bx=x1;by=y1;}
+					if (y1>r1) {x1=bx+((r1-by)/dy)*dx;y1=r1;}
+					if (y0<ny) {x0=bx+((ny-by)/dy)*dx;y0=ny;}
+					if (x0>x1) {
+						sign=-sign;
+						u=x0;x0=x1;x1=u;
+						u=y0;y0=y1;y1=u;
+					}
+					if (!(x0<nx && ny<=py)) {
+						// Under or to the left. If leaning past the edge of the image, abort.
+						if (x0<imgw || x2<imgw) {nx=x0;} else {ny=imgh;}
+					} else if (x1<=px) {
+						// To the right. Area won't change after this pixel.
+						x0=y2>r2?bx+((r2-by)/dy)*dx:x2;
+						nx=x0<x1?x0:x1;
+						ny=y2>r1?r1:imgh;
+						areacon+=(y0-y1)*sign;
 					} else {
-						dy=(y0-y1)*sign;
-						tmp=x0>=c0?0.5*(x0-c0+t0)*dy:tmp;
-						area+=dy-tmp;
+						// Overlapping. Clip to the column.
+						x0-=px;x1-=px;u=y0;
+						dx=x1-x0;dy=y1-y0;
+						if (x0<0) {y0-=((x0  )/dx)*dy;x0=0;}
+						if (x1>1) {y1-=((x1-1)/dx)*dy;x1=1;}
+						areatmp+=(u-y1+(x0+x1)*0.5*(y1-y0))*sign;
 					}
-					areadx2+=tmp;
-					sort+=y1<r1?pmax:iw;
-				} else {
-					// Spanning 2+ pixels.
-					let t0=x0-c0,t1=x0-c1;
-					tmp=((x0>c0?t1*t1:-t0-t1)/dx)*dy;
-					area-=tmp;
-					if (x1>=c0+2) {
-						areadx1-=dyx;
-						tmp=x0>c0?(t0*t0/dx)*dy:0;
-					}
-					areadx2+=tmp;
-					nx=x1;
+					nx=nx<0?0:nx;
+					next=ny*imgw+(nx<imgw?~~nx:imgw);
+					next=next>pix?next:(pix+1);
 				}
-				nx=nx<0?0:nx;
-				sort+=nx<iw?~~nx:iw;
-				sort=sort>p?sort:pmax;
-				l.sort=sort;
+				l.next=next;
 				// Heap sort down.
-				if (sort>=pmax) {
+				if (next>=pmax) {
 					let t=lr[--lcnt];
 					lr[lcnt]=l;l=t;
-					sort=l.sort;
+					next=l.next;
 				}
-				let i=0,j=0;
-				while ((j+=j+1)<lcnt) {
-					let j1=j+1<lcnt?j+1:j;
-					let l0=lr[j],l1=lr[j1];
-					let s0=l0.sort,s1=l1.sort;
-					if (s0>s1) {s0=s1;l0=l1;j=j1;}
-					if (s0>=sort) {break;}
+				let i=heap,j;
+				while ((j=i+i+1)<lcnt) {
+					let k=j+(j+1<lcnt);
+					let l0=lr[j],l1=lr[k];
+					let v0=l0.next,v1=l1.next;
+					if (v0>v1) {v0=v1;l0=l1;j=k;}
+					if (v0>=next) {break;}
 					lr[i]=l0;
 					i=j;
 				}
 				lr[i]=l;
-				pnext=lr[0].sort;
+				// During the first pass, sort from the bottom down.
+				if (heap) {heap--;} else {lnext=lr[0].next;}
 			}
-			// Calculate how much we can draw or skip.
-			const cutoff=0.00390625;
-			let astop=area+areadx1+areadx2;
-			let pstop=p+1,pdif=(pnext<prow?pnext:prow)-pstop;
-			if (pdif>0 && (area>=cutoff)===(astop>=cutoff)) {
-				let adif=(cutoff-astop)/areadx1+1;
-				pdif=(adif>=1 && adif<pdif)?~~adif:pdif;
-				astop+=pdif*areadx1;
-				pstop+=pdif;
-			}
-			// Blend the pixel based on how much we're covering.
-			if (area>=cutoff) {
+			// Blend the pixel based on how much we're covering. 8e-6=0.5/(255*255).
+			let stop=lnext<prow?lnext:prow;
+			let sa=areacon+areatmp;
+			sa=sa<alpha?sa:alpha;
+			if (sa>0.996079) {
+				do {imgdata[pix]=fill;} while (++pix<stop);
+			} else if (sa>8e-6) {
+				let sr=rmul*sa,sg=gmul*sa,sb=bmul*sa;
 				do {
-					// a = da + ( 1-da)*sa
-					// c = dc + (sc-dc)*sa/a
-					let sa=area<alpha?area:alpha;
-					area+=areadx1+areadx2;
-					areadx2=0;
-					let dst=imgdata[p];
-					let da=(dst>>>ashift)&255;
-					if (da===255) {
-						sa=256.49-sa*256;
-					} else {
-						let tmp=sa*255+(1-sa)*da;
-						sa=256.49-(sa/tmp)*65280;
-						da=tmp+0.49;
-					}
-					// imul() implicitly casts floor(sa).
-					imgdata[p]=(da<<ashift)
-						|(((Math.imul((dst&0x00ff00ff)-coll,sa)>>>8)+coll)&maskl)
-						|((Math.imul(((dst>>>8)&0x00ff00ff)-colh8,sa)+colh)&maskh);
-				} while (++p<pstop);
+					// a = sa + da*(1-sa)
+					// c = (sc*sa + dc*da*(1-sa)) / a
+					let col=imgdata[pix];
+					let dmul=(((col>>>ashift)&255)*0.003921569)*(1-sa);
+					let a=sa+dmul;
+					let da=a*255+0.5;a=1/a;
+					let dr=(sr+dmul*((col>>>rshift)&255))*a+0.5;
+					let dg=(sg+dmul*((col>>>gshift)&255))*a+0.5;
+					let db=(sb+dmul*((col>>>bshift)&255))*a+0.5;
+					imgdata[pix]=(da<<ashift)|(dr<<rshift)|(dg<<gshift)|(db<<bshift);
+				} while (++pix<stop);
 			}
-			p=pstop;
-			area=astop;
 		}
 	}
 
@@ -3420,7 +3568,7 @@ export class UI {
 
 
 //---------------------------------------------------------------------------------
-// Audio - v3.12
+// Audio - v3.15
 
 
 class AudioSound {
@@ -3445,16 +3593,15 @@ class AudioSound {
 
 
 	get(i) {
-		let len=this.len;
-		let data=this.data;
-		if (len<2) {return len?data[0]:0;}
-		if (i<0) {i=(i%len)+len;}
-		else if (i>=len) {i%=len;}
-		let j0=~~i;
-		i-=j0;
-		let j1=j0+1<len?j0+1:0;
-		return data[j0]*(1-i)+data[j1]*i;
+		let len=this.len-1;
+		let i0=~~i,i1=i0<len?i0+1:len;
+		if (!(i>=0 && i<=len && i0<=len)) {return 0;}
+		let data=this.data,f=i-i0;
+		return data[i0]*(1-f)+data[i1]*f;
 	}
+
+
+	copy() {return this.slicelen();}
 
 
 	slicelen(start=0,len=Infinity) {
@@ -3479,12 +3626,9 @@ class AudioSound {
 	}
 
 
-	copy() {return this.slicelen();}
-
-
 	resizelen(len) {
 		// Over-allocate in case we keep modifying the sound.
-		len=isNaN(len) || len<0?0:(len|0);
+		len=len>0?len>>>0:0;
 		this.loaded=true;
 		let olddata=this.data;
 		let oldlen=olddata?olddata.length:-1;
@@ -3640,39 +3784,32 @@ class AudioSound {
 
 	towav() {
 		// Convert the sound to a 32-bit floating point WAV file.
-		// Helper functions.
-		function write32(i,x) {
-			for (let j=0;j<4;j++) {data[i+j]=(x>>>(j*8))&255;}
-		}
-		function write16(i,x) {
-			for (let j=0;j<2;j++) {data[i+j]=(x>>>(j*8))&255;}
-		}
-		let convu8 =new Uint8Array([1,0,0,0]);
-		let convf32=new Float32Array(convu8.buffer,0);
-		let little =(new Uint32Array(convu8.buffer))[0]===1;
-		function writef32(i,x) {
-			convf32[0]=x;
-			for (let j=0;j<4;j++) {data[i+(little?j:(3-j))]=convu8[j];}
-		}
+		// Endian agnostic helper functions.
+		let convu32=new Uint32Array([0]);
+		let convf32=new Float32Array(convu32.buffer,0);
+		function writeu32(i,x) {for (let j=0;j<4;j++) {data[i+j]=(x>>>(j*8))&255;}}
+		function writeu16(i,x) {for (let j=0;j<2;j++) {data[i+j]=(x>>>(j*8))&255;}}
+		function writef32(i,x) {convf32[0]=x;writeu32(i,convu32[0]);}
 		// Write RIFF and WAVE signatures.
-		let bytes=4,bits=bytes*8,chan=1,fmt=3,freq=Math.round(this.freq);
+		let bytes=4,bits=bytes*8,chan=1,fmt=3;
+		let freq=Math.round(this.freq);
 		let sndlen=this.len,snddata=this.data;
-		let data=new Uint8Array(sndlen*bytes*chan+12+24+8);
-		write32(0,0x46464952);
-		write32(4,data.length-8);
-		write32(8,0x45564157);
+		let data=new Uint8Array(sndlen*bytes*chan+44);
+		writeu32( 0,0x46464952);
+		writeu32( 4,data.length-8);
+		writeu32( 8,0x45564157);
 		// Write format block.
-		write32(12,0x20746d66);
-		write32(16,16);
-		write16(20,fmt);
-		write16(22,chan);
-		write32(24,freq);
-		write32(28,freq*bytes*chan);
-		write16(32,bytes*chan);
-		write16(34,bits);
+		writeu32(12,0x20746d66);
+		writeu32(16,16);
+		writeu16(20,fmt);
+		writeu16(22,chan);
+		writeu32(24,freq);
+		writeu32(28,freq*bytes*chan);
+		writeu16(32,bytes*chan);
+		writeu16(34,bits);
 		// Write data block.
-		write32(36,0x61746164);
-		write32(40,data.length-44);
+		writeu32(36,0x61746164);
+		writeu32(40,data.length-44);
 		for (let s=0;s<sndlen;s++) {
 			writef32(44+s*4,snddata[s]);
 		}
@@ -3760,766 +3897,6 @@ class AudioSound {
 		}
 		for (let i=0;i<len;i++) {data[i]*=mul;}
 		return this;
-	}
-
-}
-
-
-const CON=0,VAR=1,OP=2;
-const EXPR=0,ENV=1,TBL=2,TRI=3,PLS=4,SAW=5,SIN=6,SQR=7,NOI=8,DEL=9,OSC0=2,OSC1=7;
-const LPF=10,HPF=11,BPF=12,NPF=13,APF=14,PKF=15,LSF=16,HSF=17,FIL0=10,FIL1=17;
-const VBITS=24,VMASK=(1<<VBITS)-1,PBITS=8,PMASK=(1<<PBITS)-1;
-
-
-class AudioSFX {
-
-	// Array Format
-	//  Offset | Data
-	// --------+--------------
-	//         | Header data
-	//       0 | [u32 next]
-	//       4 | [u32 in stop]
-	//       8 |      [u32 src stop 1] [u32 src 1] [u32 src 2] ... [dst 1]
-	//   stop1 |      [u32 src stop 2] [u32 src 1] [u32 src 2] ... [dst 2]
-	//   stop2 |      ...
-	//         |      VAR/OP format: [8: OP,24: addr]
-	//         |      CON    format: [8: OP,24: addr] [f32 con]
-	//  instop | Node data
-	//       0 | [u32 type]
-	//       4 | [f32 output]
-	//       8 | [f32 field 1]
-	//      12 | [f32 field 2]
-	//      16 | ...
-	//    next | Next node header
-
-	// Rules
-	// Node names begin with a # symbol. The last node is used as output.
-	// Node outputs can be used as inputs for most parameters.
-	// Ex, a square wave modulated by a sine wave: #osc: SIN F 200 #out: SQR F #osc
-	// Combine inputs with reverse polish notation. Leftover terms are summed.
-	// Ex, (#osca*2)+(#oscb-1): #out: SQR F #osca 2 * #oscb 1 -
-
-
-	constructor(str) {
-		this.parse(str);
-	}
-
-
-	reset() {
-		this.di32.set(this.orig);
-	}
-
-
-	tosound(time=10,silence=0.1,freq=44100) {
-		// Plays the effect until a max time or span of silence.
-		time*=freq;
-		silence*=freq;
-		if (!(time>=0)) {throw `invalid time: ${time}`;}
-		if (!(silence>=0)) {silence=time;}
-		if (time>=Infinity && silence>=Infinity) {throw `infinite sfx`;}
-		let snd=new AudioSound(freq,0);
-		let genlen=Math.floor(0.1*freq)+1;
-		let maxlen=time<0x3fffffff?Math.round(time):0x3fffffff;
-		let sillen=silence<maxlen?Math.round(silence):maxlen;
-		// Fill until max time or silence.
-		const thres=1e-5;
-		let sndlen=0,silpos=0;
-		while (sndlen<maxlen && sndlen<silpos+sillen) {
-			let pos=sndlen;
-			sndlen+=genlen;
-			if (sndlen>maxlen) {sndlen=maxlen;}
-			snd.resizelen(sndlen);
-			this.fill(snd,pos,sndlen-pos);
-			let data=snd.data;
-			while (pos<sndlen) {
-				let x=data[pos++];
-				if (x<-thres || x>thres) {silpos=pos;}
-			}
-		}
-		snd.resizelen(silpos);
-		this.reset();
-		return snd;
-	}
-
-
-	addr(name) {
-		// Gets the address of #node.attr. Ex: #osc1.f
-		let addr=this.namemap[name];
-		if (addr===undefined) {throw name+" not found";}
-		return addr;
-	}
-
-
-	geti(name) {return this.di32[this.addr(name)];}
-	getf(name) {return this.df32[this.addr(name)];}
-	seti(name,val) {this.di32[this.addr(name)]=val;return this;}
-	setf(name,val) {this.df32[this.addr(name)]=val;return this;}
-
-
-	// ----------------------------------------
-	// Parser
-
-
-	parse(seqstr) {
-		// Last node is used as output. Node names must start with #.
-		// Translating addresses: (node_num+1)<<8+param_num
-		this.namemap={};
-		let nodetypes=[
-			{str:"expr" ,type: 0,params:" "},
-			{str:"env"  ,type: 1,params:"asri "},
-			{str:"tbl"  ,type: 2,params:"fphl t"},
-			{str:"tri"  ,type: 3,params:"fphl "},
-			{str:"pulse",type: 4,params:"fphl w"},
-			{str:"saw"  ,type: 5,params:"fphl "},
-			{str:"sin"  ,type: 6,params:"fphl "},
-			{str:"sqr"  ,type: 7,params:"fphl "},
-			{str:"noise",type: 8,params:"hl  "},
-			{str:"del"  ,type: 9,params:"tmi "},
-			{str:"lpf"  ,type:10,params:"fbgi"},
-			{str:"hpf"  ,type:11,params:"fbgi"},
-			{str:"bpf"  ,type:12,params:"fbgi"},
-			{str:"npf"  ,type:13,params:"fbgi"},
-			{str:"apf"  ,type:14,params:"fbgi"},
-			{str:"pkf"  ,type:15,params:"fbgi"},
-			{str:"lsf"  ,type:16,params:"fbgi"},
-			{str:"hsf"  ,type:17,params:"fbgi"}
-		];
-		seqstr=seqstr.toLowerCase();
-		let s=0,seqlen=seqstr.length;
-		let sndfreq=44100;
-		let ndecl=new Int32Array(seqlen>>1);
-		let naddr=new Int32Array(seqlen>>1);
-		let node=null,nparam=0,nodes=0,nid=0;
-		let name="";
-		let paramarr=new Array(10);
-		let paramcon=new Array(10);
-		let dpos=0;
-		let di32=new Int32Array(0);
-		let df32=new Float32Array(di32.buffer);
-		let hash=1;
-		function addhash(val) {
-			hash+=val;
-			hash=Math.imul(hash^(hash>>>17),0x7eccc553)>>>0;
-			return hash;
-		}
-		function error(msg,s0,s1) {
-			let line=1,start=0;
-			for (let i=0;i<s0;i++) {if (seqstr.charCodeAt(i)===10) {start=i+1;line++;}}
-			if (s1===undefined) {s1=s0+1;s0=start;}
-			let argsum=seqstr.substring(s0,s1);
-			throw "Sequencer error:\n\tError: "+msg+"\n\tLine : "+line+"\n\targs : "+argsum;
-		}
-		function getc() {return s<seqlen?seqstr.charCodeAt(s):0;}
-		function findc(str,c) {
-			let i=str.length;while (--i>=0 && str.charCodeAt(i)!==c) {}
-			return i;
-		}
-		// Hash the string to vary our noise.
-		for (let i=0;i<seqlen;i++) {addhash(seqstr.charCodeAt(i));}
-		while (s<seqlen || node) {
-			// Read through whitespace and comments.
-			let c=0;
-			while ((c=getc())<33 && c>0) {s++;}
-			if (c===39 || c===34) {
-				// If " stop at ". If ' stop at \n.
-				let eoc=c===34?34:10;
-				do {s++;} while ((c=getc())!==eoc && c>0);
-				s++;
-				continue;
-			}
-			// Stop at :'"
-			let c0=getc(),s0=s++;
-			while ((c=getc())>32 && c!==34 && c!==39 && c!==58) {s++;}
-			// Types: 0 const, 1 node, 2 op, 3 process
-			let tval=nodes,tid=3,s1=s;
-			while ((c=getc())<33 && c>0) {s++;}
-			if (!node && c!==58) {
-				// Node type. If we can't identify it, default to EXPR.
-				let n=nodetypes.length,str=seqstr.substring(s0,s1);
-				while (--n>=0 && str!==nodetypes[n].str) {}
-				node=nodetypes[n>0?n:0];
-				let params=node.params.length;
-				for (let i=0;i<params;i++) {paramarr[i]=new Array();}
-				nparam=0;
-				if (n>=0) {continue;}
-			}
-			if (c0===35) {
-				// Find the node's ID.
-				while (--tval>=0) {
-					let i=ndecl[tval],j=s1-1;
-					while (j>=s0 && seqstr[i]===seqstr[j]) {i--;j--;}
-					if (j<s0) {break;}
-				}
-				// If we have a new node name or a definition.
-				if (tval<0) {tval=nodes++;naddr[tval]=-s0-1;ndecl[tval]=s1-1;}
-				if (c!==58) {tid=VAR;tval=((tval+1)<<PBITS)|1;}
-				else {s++;if (naddr[tval]>=0) {error("node already defined",s0,s1);}}
-			} else if (s1-s0<2 && c0>96 && c0<123) {
-				// Parameter.
-				nparam=findc(node.params,c0);
-				if (nparam<0) {error("invalid parameter",s0,s1);}
-				continue;
-			} else if (s1-s0<2 && c0 && (c0<48 || c0>57)) {
-				// Operator.
-				tval=findc(" ~_+-*%/^<>",c0);
-				if (tval<0) {error("invalid operator",s0,s1);}
-				tid=OP;
-			} else if (c0) {
-				// Parse numbers in format: [+-]\d*(\.\d*)?
-				let i=s0,d=0;
-				c=i<s1?seqstr.charCodeAt(i):0;
-				let neg=c===45?-1:1;
-				if (c===45 || c===43) {i++;}
-				let num=0,den=1;
-				while (i<s1 && (c=seqstr.charCodeAt(i)-48)>=0 && c<=9) {d=1;i++;num=num*10+c;}
-				if (c===-2) {i++;}
-				while (i<s1 && (c=seqstr.charCodeAt(i)-48)>=0 && c<=9) {d=1;i++;den*=0.1;num+=c*den;}
-				if (i<s1 || !d) {error("invalid token",s0,s1);}
-				tval=neg*num;
-				tid=CON;
-			}
-			// Process the token.
-			if (tid<3) {
-				if (!node) {error("node type undefined",s0,s);}
-				paramarr[nparam].push({type:tid,val:tval});
-				continue;
-			}
-			if (node) {
-				// Make sure expressions are valid and preprocess constant expressions.
-				let params=node.params.length;
-				let type=node.type;
-				for (let i=0;i<params;i++) {
-					// Don't evaluate osc.p.
-					let stack=paramarr[i];
-					if (type===TBL && i===5) {continue;}
-					let h=0;
-					for (let p of stack) {
-						h+=p.type!==OP?1:(p.val<3?0:-1);
-						if (h<=0) {error("not enough operands in expression: "+node.str,s0-1);}
-					}
-					// Sum everything left in the stack.
-					while (h-->1) {
-						let p={type:OP,val:3},l=stack.length;
-						stack.push(p);
-						while (l>2 && stack[l-2].type!==OP) {stack[l]=stack[l-1];l--;}
-						stack[l]=p;
-					}
-					h=0;
-					for (let j=0;j<stack.length;j++) {
-						let p=stack[j];
-						if (p.type===OP) {
-							let min=p.val<3?1:2;
-							let p1=stack[h-min],p2=stack[h-1];
-							if (p1.type===CON && p2.type===CON) {
-								let v1=p1.val,v2=p2.val;
-								switch (p.val) {
-									case 0 : break;
-									case 1 : v1=-v1;break;
-									case 2 : v1=Math.floor(v1);break;
-									case 3 : v1+=v2;break;
-									case 4 : v1-=v2;break;
-									case 5 : v1*=v2;break;
-									case 6 : v1%=v2;break;
-									case 7 : v1/=v2;break;
-									case 8 : v1=Math.pow(v1,v2);break;
-									case 9 : v1=v1<v2?v1:v2;break;
-									case 10: v1=v1>v2?v1:v2;break;
-								}
-								h-=min;
-								p.type=CON;
-								p.val=v1;
-							}
-						}
-						stack[h++]=p;
-					}
-					paramarr[i]=stack.slice(0,h);
-				}
-				let param=paramarr;
-				let iscon=paramcon;
-				for (let i=0;i<params;i++) {
-					iscon[i]=1;
-					for (let p of param[i]) {iscon[i]&=p.type===CON;}
-				}
-				// Default arguments.
-				let noff=(nid+1)<<PBITS;
-				let size=params;
-				let def=[],negp=-1;
-				if (type===EXPR) {
-					size=0;
-					def=[0];
-				} else if (type===ENV) {
-					def=[0,0,0,1,0];
-				} else if (type>=OSC0 && type<=OSC1) {
-					def=[NaN,0,1,-1,0,0.5];
-					negp=3;
-					if (type===TBL) {
-						if (!iscon[5]) {error("table points must be constants",s0-1);}
-						let p=param[5],len=p.length;
-						if (len<4) {error("table must have at least 2 points",s0-1);}
-						if (len&1) {error("table must have an even number of values: "+len,s0-1);}
-						for (let i=2;i<len;i+=2) {
-							let j=i,x=p[j],y=p[j+1];
-							while (j>0 && p[j-2].val>x.val) {p[j]=p[j-2];p[j+1]=p[j-1];j-=2;}
-							p[j]=x;p[j+1]=y;
-						}
-						if (p[0].val!==0) {error("table must start at x=0",s0-1);}
-						for (let i=1;i<len;i+=2) {p[i].val=p[i].val*0.5+0.5;}
-						size+=len-1;
-					}
-				} else if (type===NOI) {
-					// noise
-					def=[1,-1,addhash(3),addhash(5)|1];
-					negp=1;
-				} else if (type===DEL) {
-					// delay
-					if (!param[0].length) {error("delay must have a time",s0-1);}
-					if (!param[1].length && iscon[0]) {param[1].push({type:CON,val:param[0][0].val});}
-					let max=(param[1].length===1 && iscon[1])?param[1][0].val:NaN;
-					let len=Math.floor(sndfreq*max)+2;
-					if (isNaN(len)) {error("max delay must be constant",s0-1);}
-					def=[NaN,NaN,0,0];
-					size+=len;
-				} else if (type>=FIL0 && type<=FIL1) {
-					size+=10;
-					def=[NaN,1,1,NaN];
-				} else {
-					error("unknown known type: "+type,s0-1);
-				}
-				if (negp>0 && !param[negp].length && param[negp-1].length) {
-					// set to -[h]
-					let h=negp-1;
-					if (iscon[h]) {param[negp].push({type:CON,val:-param[h][0].val});}
-					else {param[negp].push({type:VAR,val:noff+2+h},{type:OP,val:1});}
-					iscon[negp]=iscon[h];
-				}
-				for (let p=0;p<params;p++) {
-					if (!param[p].length) {
-						if (isNaN(def[p])) {error(node.params[p]+" must have a value",s0-1);}
-						param[p].push({type:CON,val:def[p]});
-					}
-				}
-				// Overallocate to fit our data.
-				let resize=dpos+4+size;
-				for (let p=0;p<params;p++) {resize+=!iscon[p]?param[p].length*2+2:0;}
-				if (resize>resize || resize>VMASK) {
-					error("not enough memory: "+resize,s0-1);
-				}
-				if (resize>di32.length) {
-					let newlen=resize*2;
-					let tmp=new Int32Array(newlen);
-					for (let i=di32.length;i<newlen;i++) {tmp[i]=0;}
-					tmp.set(di32);
-					di32=tmp;
-					df32=new Float32Array(di32.buffer);
-				}
-				// Fill inputs and fields.
-				let dpos0=dpos++; // next
-				dpos++; // in stop
-				// Pack inputs if they're non contants.
-				for (let p=0;p<params;p++) {
-					if (iscon[p]) {continue;}
-					let in0=dpos++,ppos=-1;
-					for (let prm of param[p]) {
-						let pt=prm.type;
-						if (pt===OP) {
-							let val=prm.val<<VBITS;
-							if (ppos>=0) {di32[ppos]|=val;}
-							else {di32[dpos++]=val;}
-							ppos=-1;
-						} else if (pt===CON) {
-							ppos=dpos;
-							di32[dpos++]=1;
-							df32[dpos++]=prm.val;
-						} else {
-							ppos=dpos;
-							di32[dpos++]=prm.val;
-						}
-					}
-					di32[in0]=dpos; // src stop
-					di32[dpos++]=p+1+(type!==EXPR); // dst
-				}
-				di32[dpos0+1]=dpos; // in stop
-				di32[dpos++]=type; // type
-				// Allocate state values and fill in constants.
-				let dpos1=dpos+size+1;
-				if (dpos1>resize || dpos1>VMASK) {
-					error("out of bounds: "+dpos1+" > "+resize,s0-1);
-				}
-				for (let p=0;p<params;p++) {
-					if (!iscon[p]) {continue;}
-					let prm=param[p];
-					let off=dpos+p+(type!==EXPR),len=prm.length;
-					if (type===TBL && p===5) {
-						for (let i=0;i<len;i++) {df32[off+i]=prm[i].val;}
-					} else if ((type===DEL && p>2) || (type===NOI && p>2)) {
-						di32[off]=prm[0].val;
-					} else {
-						df32[off]=prm[0].val;
-					}
-				}
-				// Map names to addresses for ease of use.
-				this.namemap[name]=dpos0;
-				this.namemap[name+".type"]=dpos-1;
-				this.namemap[name+".out"]=dpos;
-				for (let p=0;p<params;p++) {
-					let pstr=node.params[p];
-					let off=dpos+p+(type!==EXPR);
-					if (off===dpos) {pstr="out";}
-					if (type>=OSC0 && type<=OSC1 && p===4) {pstr="acc";}
-					if (type===ENV && p===4) {pstr="time";}
-					if (type===NOI && p>1) {pstr=["acc","inc"][p-2];}
-					if (type===DEL && p>2) {pstr=["pos","len"][p-3];}
-					if (!pstr.trim()) {pstr="p"+p;}
-					this.namemap[name+"."+pstr]=off;
-				}
-				dpos=dpos1;
-				di32[dpos0]=dpos; // next
-				node=null;
-			}
-			naddr[tval]=dpos;
-			nid=tval;
-			name=seqstr.substring(s0,s1);
-		}
-		// Find any undefined nodes.
-		for (let i=0;i<nodes;i++) {
-			let a=-naddr[i];
-			if (a>0) {error("undefined node",a-1,ndecl[i]+1);}
-		}
-		// Convert node numbers to output addresses.
-		let maxh=0;
-		for (let d=0;d<dpos;) {
-			let next=di32[d++],istop=di32[d++];
-			while (d<istop) {
-				let sstop=di32[d++];
-				if (maxh<sstop-d) {maxh=sstop-d;}
-				while (d<sstop) {
-					let d0=d++,tmp=di32[d0];
-					let op=tmp&~VMASK,src=(tmp&VMASK)>>>0;
-					if (src>PMASK) {
-						tmp=naddr[(src>>>PBITS)-1];
-						src=(src&PMASK)+di32[tmp+1];
-					} else if (src===1) {
-						src=d++;
-					}
-					di32[d0]=op|src;
-				}
-				di32[d++]+=istop;
-			}
-			d=next;
-		}
-		// Resize to dpos + stack.
-		di32=di32.slice(0,dpos);
-		this.stack=new Float64Array(maxh);
-		this.di32=di32;
-		this.df32=new Float32Array(di32.buffer);
-		this.orig=di32.slice();
-	}
-
-
-	// ----------------------------------------
-	// Generator
-
-
-	biquadcoefs(n,type,rate,bw,gain) {
-		let b0=1,b1=0,b2=0;
-		let a0=1,a1=0,a2=0;
-		let v  =gain;
-		let ang=2*Math.PI*rate;
-		let sn =Math.sin(ang);
-		let cs =Math.cos(ang);
-		let q  =0.5/Math.sinh(Math.log(2)*0.5*bw*ang/sn);
-		let a  =sn/(2*q);
-		let vr =2*Math.sqrt(v)*a;
-		if (type===LPF) {
-			b1=(1-cs)*v;
-			b2=0.5*b1;
-			b0=b2;
-			a0=1+a;
-			a1=-2*cs;
-			a2=1-a;
-		} else if (type===HPF) {
-			b1=(-1-cs)*v;
-			b2=-0.5*b1;
-			b0=b2;
-			a0=1+a;
-			a1=-2*cs;
-			a2=1-a;
-		} else if (type===BPF) {
-			b1=0;
-			b2=-a*v;
-			b0=-b2;
-			a0=1+a;
-			a1=-2*cs;
-			a2=1-a;
-		} else if (type===NPF) {
-			b1=-2*cs*v;
-			b2=v;
-			b0=v;
-			a0=1+a;
-			a1=-2*cs;
-			a2=1-a;
-		} else if (type===APF) {
-			b1=-2*cs*v;
-			b2=(1+a)*v;
-			b0=(1-a)*v;
-			a0=b2;
-			a1=b1;
-			a2=1-a;
-		} else if (type===PKF) {
-			b0=1+a*v;
-			b1=-2*cs;
-			b2=1-a*v;
-			a0=1+a/v;
-			a1=-2*cs;
-			a2=1-a/v;
-		} else if (type===LSF) {
-			b0=v*((v+1)-(v-1)*cs+vr);
-			b1=2*v*((v-1)-(v+1)*cs);
-			b2=v*((v+1)-(v-1)*cs-vr);
-			a0=(v+1)+(v-1)*cs+vr;
-			a1=-2*((v-1)+(v+1)*cs);
-			a2=(v+1)+(v-1)*cs-vr;
-		} else if (type===HSF) {
-			b0=v*((v+1)+(v-1)*cs+vr);
-			b1=-2*v*((v-1)+(v+1)*cs);
-			b2=v*((v+1)+(v-1)*cs-vr);
-			a0=(v+1)-(v-1)*cs+vr;
-			a1=2*((v-1)-(v+1)*cs);
-			a2=(v+1)-(v-1)*cs-vr;
-		} else {
-			throw "Biquad type not recognized: "+type;
-		}
-		let df32=this.df32;
-		df32[n+10]=b0/a0;
-		df32[n+11]=b1/a0;
-		df32[n+12]=b2/a0;
-		df32[n+13]=a1/a0;
-		df32[n+14]=a2/a0;
-	}
-
-
-	next() {
-		let dst=[0];
-		this.fill(dst);
-		return dst[0];
-	}
-
-
-	fill(snd,fstart,flen) {
-		// Fills a sound or array with the effect's output.
-		let snddata=snd;
-		let sndlen =snd.length;
-		let sndfreq=44100;
-		if (sndlen===undefined) {
-			snddata=snd.data;
-			sndlen =snd.len;
-			sndfreq=snd.freq;
-		}
-		if (fstart===undefined) {fstart=0;}
-		if (flen===undefined) {flen=sndlen;}
-		if (fstart+flen<sndlen) {sndlen=fstart+flen;}
-		let sndrate=1/sndfreq;
-		function fmod(x,mod) {
-			x=(x<0 || x>=mod)?x%mod:x;
-			return x<0?x+mod:x;
-		}
-		for (let sndpos=fstart;sndpos<sndlen;sndpos++) {
-			let di32=this.di32,df32=this.df32;
-			let stack=this.stack;
-			let n=0,nstop=di32.length;
-			let out=0;
-			// Loop through each node.
-			while (n<nstop) {
-				let next=di32[n++],istop=di32[n++];
-				// Loop through each input.
-				while (n<istop) {
-					let sstop=di32[n++],s=0;
-					// Loop through each source.
-					// Process the RPN expression. Memory IO is expensive so try to minimize it.
-					// The first element will always be [x], ~[x], or floor([x]).
-					let tmp=di32[n++],op=tmp>>>VBITS,src=(tmp&VMASK)>>>0;
-					n+=n===src;
-					let val=df32[src];
-					switch (op) {
-						case 1: val=-val;break;
-						case 2: val=Math.floor(val);break;
-					}
-					while (n<sstop) {
-						tmp=di32[n++];op=tmp>>>VBITS;src=(tmp&VMASK)>>>0;
-						let x=val;
-						if (src) {n+=n===src;x=df32[src];if (op<3) {stack[s++]=val;}}
-						else if (op>2) {val=stack[--s];}
-						switch (op) {
-							case 0 : val= x;break;
-							case 1 : val=-x;break;
-							case 2 : val=Math.floor(x);break;
-							case 3 : val+=x;break;
-							case 4 : val-=x;break;
-							case 5 : val*=x;break;
-							case 6 : val%=x;break;
-							case 7 : val/=x;break;
-							case 8 : val=Math.pow(val,x);break;
-							case 9 : val=val<x?val:x;break;
-							case 10: val=val>x?val:x;break;
-						}
-					}
-					// Set a value in the node.
-					df32[di32[n++]]=val;
-				}
-				let type=di32[n++];
-				if (type===EXPR) {
-					out=df32[n];
-				} else if (type===ENV) {
-					// Attack, sustain, release.
-					let atk=df32[n+1];
-					let sus=df32[n+2],s1=atk+sus;
-					let rel=df32[n+3],r1=rel+s1;
-					let t  =df32[n+5];
-					out=df32[n+4];
-					df32[n+5]=t+sndrate;
-					// Want: e^decay=eps, a+b*e^(decay*0)=1, a+b*e^(decay*1)=0
-					// eps=0.01, decay=ln(eps), b=1/(1-eps), a=1-b
-					const decay=-4.605170186,b=1.010101010,a=-0.010101010;
-					if      (t>=r1) {out=0;}
-					else if (t>=s1) {out*=a+b*Math.exp(decay*(t-s1)/rel);}
-					else if (t<atk) {out*=t/atk;}
-				} else if (type>=OSC0 && type<=OSC1) {
-					// Oscillators.
-					let freq =df32[n+1];
-					let phase=df32[n+2];
-					let hi   =df32[n+3];
-					let lo   =df32[n+4];
-					let acc  =df32[n+5];
-					let mod  =type!==TBL?1:df32[next-2];
-					let u=fmod(acc+phase,mod);
-					df32[n+5]=fmod(acc+freq*sndrate,mod);
-					if      (type===TRI) {out=(u<0.5?u:1-u)*2;}
-					else if (type===PLS) {out=u<df32[n+6]?0:1;}
-					else if (type===SAW) {out=u;}
-					else if (type===SIN) {out=Math.sin(u*6.283185307)*0.5+0.5;}
-					else if (type===SQR) {out=u<0.5?0:1;}
-					else if (type===TBL) {
-						// Binary search to find what points we're between.
-						let l=n+6,h=next-4;
-						while (l<h) {let m=l+(((h-l+2)>>>2)<<1);if (df32[m]>u) {h=m-2;} else {l=m;}}
-						// Interpolate between the points.
-						let x=df32[l],y=df32[l+1];
-						out=y+(df32[l+3]-y)*((u-x)/(df32[l+2]-x));
-					}
-					out=out*(hi-lo)+lo;
-				} else if (type===NOI) {
-					// Noise.
-					let hi =df32[n+1];
-					let lo =df32[n+2];
-					let inc=di32[n+4];
-					let val=di32[n+3]+inc;
-					di32[n+3]=val;
-					val+=val<<16;val^=val>>>12;
-					val+=val<< 2;val^=val>>>11;
-					val+=val<< 3;val^=val>>>10;
-					val+=val<< 5;val^=val>>> 8;
-					val+=val<<14;val^=val>>>11;
-					out=((val>>>0)/4294967295)*(hi-lo)+lo;
-				} else if (type===DEL) {
-					// Delay.
-					let del=df32[n+1];
-					let max=df32[n+2];
-					let sig=df32[n+3];
-					let pos=di32[n+4];
-					let len=next-n-5;
-					if (++pos>=len) {pos=0;}
-					del=del<max?del:max;
-					del=del>0?del*sndfreq:0;
-					// Allpass the delayed output.
-					/*let i=del>>>0;
-					let f=del-i;
-					let ap=(1-f)/(1+f);
-					i=pos-i;i=i<0?i+len:i;
-					out=ap*(sig-df32[n])+df32[n+5+i];*/
-					// Interpolate the delayed output.
-					let i=del>>>0;
-					let f=del-i;
-					i=pos-i;i=i<0?i+len:i;
-					let j=i-1+(i<1?len:0);
-					out=df32[n+5+i]*(1-f)+df32[n+5+j]*f;
-					// Add the latest input.
-					di32[n+4]=pos;
-					df32[n+5+pos]=sig;
-				} else if (type>=FIL0 && type<=FIL1) {
-					// Biquad filters.
-					let freq=df32[n+1],bw=df32[n+2],gain=df32[n+3];
-					if (df32[n+5]!==freq || df32[n+6]!==bw || df32[n+7]!==gain) {
-						df32[n+5]=freq;df32[n+6]=bw;df32[n+7]=gain;
-						this.biquadcoefs(n,type,freq/sndfreq,bw,gain);
-					}
-					// Process the input. Direct form 2 transposed.
-					let x=df32[n+4];
-					out=df32[n+10]*x+df32[n+8];
-					df32[n+8]=df32[n+11]*x-df32[n+13]*out+df32[n+9];
-					df32[n+9]=df32[n+12]*x-df32[n+14]*out;
-				}
-				out=isNaN(out)?0:out;
-				df32[n]=out;
-				n=next;
-			}
-			snddata[sndpos]=out;
-		}
-	}
-
-
-	// ----------------------------------------
-	// Default Sounds
-
-
-	static deflib={
-		"explosion1":"#vol: 5 #freq: 300 #time: 2 #u: #freq #freq 1000 + / #noi: NOISE #lpf: LPF F #freq B 1 G 1 #u - I #noi #bpf: BPF F #freq B 2 G #u I #noi #del: DEL T 0.15 #u * 0.75 + M 0.9 I 0.5 #u * 0.9 - #sig * #sig: #del #lpf #bpf #out: ENV A 0.01 R #time 0.01 - I #sig #vol *",
-		"explosion2":"#vol: 9 #freq: 100 #time: 2 #u: #freq #freq 1000 + / #noi: NOISE #lpf: LPF F #freq B 1 G 1 #u - I #noi #bpf: BPF F #freq B 2 G #u I #noi #del: DEL T 0.15 #u * 0.75 + M 0.9 I 0.5 #u * 0.9 - #sig * #sig: #del #lpf #bpf #out: ENV A 0.01 R #time 0.01 - I #sig #vol *",
-		"gunshot1":"#vol: 5 #freq: 500 #time: .25 #u: #freq #freq 1000 + / #noi: NOISE #lpf: LPF F #freq B 1 G 1 #u - I #noi #bpf: BPF F #freq B 2 G #u I #noi #del: DEL T 0.15 #u * 0.75 + M 0.9 I 0.5 #u * 0.9 - #sig * #sig: #del #lpf #bpf #out: ENV A 0.01 R #time 0.01 - I #sig #vol *",
-		"gunshot2":"#vol: 1 #freq: 1000 #time: .25 #u: #freq #freq 1000 + / #noi: NOISE #lpf: LPF F #freq B 1 G 1 #u - I #noi #bpf: BPF F #freq B 2 G #u I #noi #del: DEL T 0.15 #u * 0.75 + M 0.9 I 0.5 #u * 0.9 - #sig * #sig: #del #lpf #bpf #out: ENV A 0.01 R #time 0.01 - I #sig #vol *",
-		"missile1":"#noi1: NOISE H 1000 #noi2: #noi1 1 < -1 > #freq: TRI F 20 H 1000 L 100 #sigl: LPF F #freq I #noi2 B 1 #sigb: BPF F #freq I #noi2 B 2 #out: ENV A .015 R .985 I #sigl #sigb",
-		"electricity":"#freq: 159 #saw0: SAW F #freq #saw1: SAW F #freq 1.002 * #sig: LPF F 3000 I #saw0 #saw1 + 0.5 < -0.5 > #out: ENV S 2 I #sig",
-		"laser":"#vol: 1 #freq: 10000 #time: .25 #t: SAW F 1 #time / L 0 H #time #del1: DEL T #t .01 * M .5 I #sig -.35 * #del2: DEL T #t .10 * M .5 I #sig -.28 * #del3: DEL T #t .20 * M .5 I #sig -.21 * #del4: DEL T #t .60 * M .5 I #sig -.13 * #osc: SIN F #freq H 0.7 #sig: #osc #del1 #del2 #del3 #del4 #out: ENV A 0.01 R #time .01 - I #sig #vol *",
-		"thud":"#vol: 10 #freq: 80 #time: .2 #noi: NOISE #bpf1: BPF F #freq B 2 I #noi #bpf2: BPF F #freq B 2 I #bpf1 #sig: #bpf2 #del #del: DEL T 0.003 I #bpf2 0.9 * #out: ENV R #time I #sig #vol *",
-		"marble":"#vol: .05 #freq: 7000 #time: .02 #noi: NOISE #bpf1: BPF F #freq B 2 I #noi #bpf2: BPF F #freq B 2 I #bpf1 #sig: #bpf2 #del #del: DEL T 0.003 I #bpf2 0.9 * #out: ENV R #time I #sig #vol *",
-		// UI
-		"uiinc":"#vol: .05 #freq: 1500 #time: 0.1 #osc1: NOISE H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 S #time .01 - .5 * R #time .01 - .5 * I #bpf #vol *",
-		"uidec":"#vol: .05 #freq: 1000 #time: 0.1 #osc1: NOISE H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 S #time .01 - .5 * R #time .01 - .5 * I #bpf #vol *",
-		"uiconf":"#vol: .05 #freq: 4000 #time: 1.0 #osc1: NOISE H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 R #time .01 - I #bpf #vol *",
-		"uierr":"#vol: .1 #freq: 400 #time: 0.5 #osc1: NOISE H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 R #time .01 - I #bpf #vol *",
-		"uiclick":"#vol: .1 #freq: 180 #time: 0.1 #osc1: NOISE H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 R #time .01 - I #bpf #vol *",
-		// String
-		"string":"#vol: 1 #freq: 82 #time: 3 #slide: 0.5 #rate: 1 #freq / #dec: 0.01 #rate #time / ^ #sig1: NOISE 3 #sig: ENV A 0 S #rate R 0 I #sig1 #val: #sig #del + #val - #slide * #val + #del: DEL M 0.1 T #rate I #val #dec * #out: ENV A 0.01 S #time 0.11 - R 0.1 I #val -1 > 1 < #vol *",
-		"bell":"#vol: 1 #freq: 120 #time: 3 #sin1: SIN F #freq 1.00 * H 0.500 #env1: ENV R #time 1 / I #sin1 #sin2: SIN F #freq 2.25 * H 0.250 #env2: ENV R #time 2 / I #sin2 #sin3: SIN F #freq 3.93 * H 0.125 #env3: ENV R #time 3 / I #sin3 #sin4: SIN F #freq 8.89 * H 0.125 #env4: ENV R #time 4 / I #sin4 #out: #env1 #env2 + #env3 + #env4 + #vol *",
-		// Percussion
-		"hihat":"#vol: 0.2 #freq: 7000 #time: 0.1 #sig: NOISE H 0.7 #vol * #hpf: HPF F #freq I #sig #bpf: BPF F #freq 1.4 * I #sig #out: ENV A 0.005 R #time 0.005 - I #hpf #bpf",
-		"kick" :"#vol: 0.3 #freq: 80 #time: 0.2 #f: SAW F 1 #time / L #freq H #freq .25 * #sig1: NOISE H 8 #sig2: TRI F #f H 1.8 #lpf: LPF F #f B 1.75 I #sig1 #sig2 #out: ENV A 0.005 R #time 0.005 - I #lpf #vol *",
-		"snare":"#vol: 0.1 #freq: 200 #time: 0.2 #f: SAW F 1 #time / L #freq H #freq .5 * #sig1: NOISE H 1 #sig2: TRI F #f .5 * H 1 #hpf: HPF F #f I #sig1 #sig2 #lpf: LPF F 10000 I #hpf #out: ENV A 0.005 R #time 0.005 - I #lpf #vol *",
-		// Wind
-		"flute":"#vol: 1 #freq: 200 #time: 2.0 #noi: NOISE #nenv: ENV S #time .5 * I #noi #lpf: LPF F #freq B 2 I #nenv #sig: #del -.95 * #lpf #del: DEL T .5 #freq / M .2 I #sig #out: #sig",
-		"tuba" :"#vol: 1 #freq: 300 #time: 2.0 #noi: NOISE #nenv: ENV R #time I #noi #lpf: LPF F #freq I #nenv #sig: #del .95 * #lpf #del: DEL T .02 M .2 I #sig #out: #sig"
-	};
-
-
-	static defload(name,vol,freq,time) {
-		let str=AudioSFX.deflib[name];
-		if (str===undefined) {throw "unknown effect: "+name;}
-		let sfx=new AudioSFX(str);
-		if (vol !==undefined) {sfx.setf("#vol.out" ,vol );}
-		if (freq!==undefined) {sfx.setf("#freq.out",freq);}
-		if (time!==undefined) {sfx.setf("#time.out",time);}
-		return sfx;
-	}
-
-
-	static defsnd(name,vol,freq,time) {
-		let sfx=AudioSFX.defload(name,vol,freq,time);
-		let silence=time??Infinity;
-		return sfx.tosound(time,silence);
-	}
-
-
-	static defplay(name,vol,freq,time) {
-		AudioSFX.defsnd(name,vol,freq,time).play();
 	}
 
 }
@@ -4686,12 +4063,16 @@ class AudioInstance {
 }
 
 
+const CON=0,VAR=1,OP=2,UNARY=OP+3;
+const EXP=0,ENV=1,SQR=2,PLS=3,TRI=4,SAW=5,SIN=6,NOI=7,DEL=8;
+const LPF=9,HPF=10,BPF=11,NPF=12,APF=13,PKF=14,LSF=15,HSF=16;
+
+
 export class Audio {
 
 	static Sound=AudioSound;
-	static SFX=AudioSFX;
 	static Instance=AudioInstance;
-	// The default context used for audio functions.
+	// The default context s for audio functions.
 	static def=null;
 
 
@@ -4779,164 +4160,497 @@ export class Audio {
 		return true;
 	}
 
+
+	// ----------------------------------------
+	// Sound Effect Parser
+	//
+	// Node names begin with a # symbol. The final node is used as the output.
+	// Parameters are single letters, ex: F for frequency.
+	// Combine inputs with reverse polish notation. Ex: #X 2 * #Y 3 / -
+	//
+	// Node Types:
+	//
+	// EXP
+	//      Expression (default type).
+	// ENV
+	//      Envelope
+	//      [A]ttack, [S]ustain, [D]ecay, [R]elease, [I]nput
+	// TRI SAW SIN SQR PLS
+	//      Oscillators
+	//      [F]req, [P]hase, [H]igh, [L]ow, [W]idth
+	// NOI
+	//      White noise.
+	//      [H]igh, [L]ow
+	// DEL
+	//      Delay filter.
+	//      [T]ime, [I]nput
+	// LPF HPF BPF NPF APF PKF LSF HSF
+	//      Biquad filters: lowpass, highpass, etc. Amplitude is linear gain.
+	//      [F]req, [B]andwidth, [A]mplitude, [I]nput
+	// #PLAYFREQ
+	//      Constant value with the sound frequency, usually 44100hz.
+	//
+	// Operators:
+	//
+	// ~  Negative
+	// _  Floor
+	// |  Absolute value
+	// +  Add
+	// -  Subtract
+	// *  Multiply
+	// /  Divide
+	// %  Remainder
+	// ^  Exponent
+	// <  Minimum
+	// >  Maximum
+	// @  Value at time. Use with delay filter.
+
+
+	static _calcbiquadcoefs(st,type,rate,bw,amp) {
+		let v=type>=PKF?Math.sqrt(amp):amp,ang=2*Math.PI*rate;
+		let cs=Math.cos(ang),sn=Math.sin(ang);
+		let a=sn*Math.sinh(0.346573590280*bw*ang/sn); // ln(2)/2
+		let ac=1,a1=-2*cs;
+		let bc=0,b1,b=0;
+		if (type===LPF) {
+			b1=(1-cs)*v;
+			bc=0.5*b1;
+		} else if (type===HPF) {
+			b1=(-1-cs)*v;
+			bc=-0.5*b1;
+		} else if (type===BPF) {
+			b1=0;
+			b=a*v;
+		} else if (type===NPF) {
+			b1=a1*v;
+			bc=v;
+		} else if (type===APF) {
+			bc=v;b=-a*v;
+			b1=a1*v;
+		} else if (type===PKF) {
+			bc=1;b=a*v;
+			b1=a1;a/=v;
+		} else if (type<=HSF) {
+			let x=v+1,y=v-1,m=-2;
+			if (type===LSF) {cs=-cs;m=2;}
+			ac=(x-y*cs)  ;a*=2*Math.sqrt(v);
+			bc=(x+y*cs)*v;b=a*v;
+			b1=(x*cs+y)*m*v;
+			a1=(x*cs-y)*m;
+		}
+		let a0=ac+a,a2=ac-a;
+		let b0=bc+b,b2=bc-b;
+		st[5]=a1/a0;
+		st[6]=a2/a0;
+		st[7]=b0/a0;
+		st[8]=b1/a0;
+		st[9]=b2/a0;
+	}
+
+
+	static _nodeval(node,t,sndfreq) {
+		// Get the node value at time t.
+		let type=node.type;
+		if (type===DEL) {
+			// Interpolate the delayed output.
+			t*=sndfreq;
+			t=t>0?t:0;
+			let buf=node.buf;
+			let idx=buf.length-1,i=t>>>0,f=t-i;
+			if (t<=idx && i<=idx) {
+				i=idx-i;
+				let n0=i>0?buf[i-1]:0;
+				return buf[i]*(1-f)+n0*f;
+			}
+			return 0;
+		}
+		throw `invalid @ target ${node.type}`;
+	}
+
+
+	static SFX(script,sndtime=10,sndsilence=0.1,sndfreq=44100) {
+		// Node type definitions.
+		let oscstate=[100,0,NaN,NaN,0.5],filstate=[100,1,1,0,1];
+		let typearr=[
+			{str:"exp",id:EXP,param:""     ,state:[]},
+			{str:"env",id:ENV,param:"asdri",state:[0,0,0,0,1]},
+			{str:"tri",id:TRI,param:"fphl" ,state:oscstate},
+			{str:"pls",id:PLS,param:"fphlw",state:oscstate},
+			{str:"saw",id:SAW,param:"fphl" ,state:oscstate},
+			{str:"sin",id:SIN,param:"fphl" ,state:oscstate},
+			{str:"sqr",id:SQR,param:"fphl" ,state:oscstate},
+			{str:"noi",id:NOI,param:"hl"   ,state:[NaN,NaN]},
+			{str:"del",id:DEL,param:"ti "  ,state:[]},
+			{str:"lpf",id:LPF,param:"fbai" ,state:filstate},
+			{str:"hpf",id:HPF,param:"fbai" ,state:filstate},
+			{str:"bpf",id:BPF,param:"fbai" ,state:filstate},
+			{str:"npf",id:NPF,param:"fbai" ,state:filstate},
+			{str:"apf",id:APF,param:"fbai" ,state:filstate},
+			{str:"pkf",id:PKF,param:"fbai" ,state:filstate},
+			{str:"lsf",id:LSF,param:"fbai" ,state:filstate},
+			{str:"hsf",id:HSF,param:"fbai" ,state:filstate}
+		];
+		let special=(new Array(128)).fill(0);
+		for (let i=0;i<12;i++) {special["~_|+-*%/^<>@".charCodeAt(i)]=OP+i;}
+		// Hash the string to vary our noise.
+		let hash=1;
+		function addhash(val) {
+			hash+=val;
+			return Math.imul(hash^(hash>>>17),0x7eccc553)>>>0;
+		}
+		let defines=`#PLAYFREQ: ${sndfreq}\n`;
+		let deflen=defines.length;
+		script=defines+script;
+		// Sanitize the script from whitespace and comments.
+		let scriptlen=script.length;
+		let sanchr=(new Array(scriptlen*2+1)).fill(0);
+		let sanmap=(new Array(scriptlen*2+1)).fill(-1);
+		let sanlen=0,eoc=0,next=scriptlen;
+		for (let i=0;i<scriptlen;i++) {
+			let c=script.charCodeAt(i);
+			if (eoc) {eoc=c===eoc?0:eoc;}
+			else if (c===34) {eoc=34;} // ""
+			else if (c===39) {eoc=10;} // '\n
+			else if (c>32) {
+				// pad if not :
+				if (c!==58) {sanlen+=next<i;next=i+1;}
+				sanmap[sanlen]=i;
+				sanchr[sanlen++]=(c>64 && c<91)?c+32:c;
+			}
+			addhash(c);
+		}
+		function error(msg,s0) {
+			let i0=sanmap[s0],i1=i0;
+			for (let i=s0;i<sanlen && sanchr[i];i++) {i1=sanmap[i];}
+			let line=1,start=0;
+			for (let i=0;i<i0;i++) {if (script.charCodeAt(i)===10) {line++;start=i+1;}}
+			let text="",high="";
+			let j0=i0-16;j0=j0>start?j0:start;
+			let j1=i1+16;j1=j1<scriptlen?j1:scriptlen;
+			for (let i=j0;i<j1;i++) {
+				let c=script.charCodeAt(i);
+				if (i>i1 && c===10) {break;}
+				text+=c<32?" ":script[i];
+				high+=(i>=i0 && i<=i1)?"^":" ";
+			}
+			throw `Error: ${msg}\nLine : ${line}\nText : ${text}\n       ${high}`;
+		}
+		const getval=Audio._nodeval;
+		// Parse the sanitized script.
+		let nodearr=[],nodes=0;
+		let node=null,param=0;
+		let s1=-1,height,maxstack=0;
+		while (++s1<sanlen) {
+			if (deflen===s1) {node=null;}
+			let s0=s1++,c=sanchr[s0];
+			while (sanchr[s1]) {s1++;}
+			let len=s1-s0;
+			let spec=(len===1 && c<128)?special[c]:0;
+			let val=null,valtype=-1;
+			if (param<0) {
+				// Node type. If we can't identify it, default to EXP.
+				let type;s1=s0-1;
+				for (let id=typearr.length-1;id>=0;id--) {
+					type=typearr[id];
+					let ts=type.str,i=0,l=ts.length;
+					while (i<l && sanchr[s0+i]===ts.charCodeAt(i)) {i++;}
+					if (i===l && i===len) {s1=s0+len;break;}
+				}
+				node.type=type.id;
+				param=height=0;
+				for (let i=97;i<123;i++) {special[i]=0;}
+				let p=type.param;
+				for (let i=0;i<p.length;i++) {special[p.charCodeAt(i)]=-i-1;}
+			} else if (c===35) {
+				// Node definition or declaration.
+				let i=0,n;
+				for (;i<nodes;i++) {
+					n=nodearr[i];
+					let d,j=s0,k=n.ref;
+					do {c=sanchr[++j];d=sanchr[++k];} while (c && c===d);
+					if ((!c || c===58) && (!d || d===58)) {break;}
+				}
+				if (i>=nodes) {
+					n={
+						type:0,
+						value:0,
+						inputs:5,
+						input:(new Array(5)).fill(null),
+						state:(new Array(12)).fill(0),
+						buf:[],
+						ref:s0,
+						iscon:1
+					};
+					nodearr.push(n);
+					nodes++;
+				}
+				if (sanchr[s1-1]===58) {
+					param=-1;
+					node=n;
+					if (!n.iscon--) {error("Node already defined",s0);}
+					n.ref=s0;
+					// Sort by definition order.
+					while (i+1<nodes) {nodearr[i]=nodearr[i+1];i++;}
+					nodearr[i]=n;
+				} else {
+					val=n;
+					valtype=VAR;
+				}
+			} else if (spec<0) {
+				// Parameter
+				param=-spec-1;
+				height=0;
+			} else if (spec>0) {
+				// Operator
+				valtype=spec;
+				height-=valtype>=UNARY;
+			} else if (node!==null) {
+				// Parse numbers in format: [+-]\d*(\.\d*)?
+				let neg=c,d=1;
+				let num=0,den=1;
+				if (c===45 || c===43) {s0++;}
+				while ((c=sanchr[s0]-48)>=0 && c<=9) {d=0;s0++;num=num*10+c;}
+				if (c===-2) {s0++;}
+				while ((c=sanchr[s0]-48)>=0 && c<=9) {d=0;s0++;den/=10;num+=c*den;}
+				if (s0<s1 || d) {error("Unexpected token",s0);}
+				val=neg===45?-num:num;
+				valtype=CON;
+			}
+			if (node===null) {error("First token not node declaration",0);}
+			// Add a value or operator to the input stack.
+			if (valtype>=0) {
+				if (!height) {node.input[param]=[];}
+				let p=node.input[param];
+				p.push(valtype);
+				if (valtype<OP) {p.push(val);height++;}
+				if (height<1) {error("Too many operators",s0);}
+				maxstack=maxstack>height?maxstack:height;
+			}
+		}
+		// Finish setting up node states.
+		for (node of nodearr) {
+			if (node.iscon) {error("Undefined node",node.ref);}
+			let type=node.type;
+			let s=node.state,ts=typearr[type].state;
+			let inp=node.input;
+			for (let j=0;j<ts.length;j++) {s[j]=ts[j];}
+			if (type>=SQR && type<=NOI) {
+				let h=type===NOI?0:2,l=h+1;
+				if (inp[h]===null && inp[l]===null) {s[h]=1;s[l]=-1;}
+			}
+			if (type===NOI) {
+				s[2]=addhash(node.ref);
+				s[3]=addhash(1)|1;
+			} else if (type===ENV && inp[3]!==null) {
+				if (inp[2]!==null) {error("Decay and release can't be defined",node.ref);}
+				inp[2]=inp[3];inp[3]=null;s[3]=1;
+			}
+		}
+		let vheap=new Array(maxstack);
+		let nheap=new Array(maxstack);
+		// Cap the sound effect length.
+		let m=sndtime*sndfreq;let maxlen=m>0?(m<0x3fffffff?~~m:0x3fffffff):0;
+		m= sndsilence*sndfreq;let sillen=(m>0 && m<maxlen)?~~m:maxlen;
+		let snd=new AudioSound(sndfreq,0);
+		let sndlen=0,sndstop=maxlen,silpos=0;
+		let data,note=0,silthres=1e-5;
+		// Fill until max time or silence.
+		for (let sndidx=0;sndidx<sndstop;sndidx++) {
+			// Generate the next note.
+			let nidx=0;
+			for (let ni=0;ni<nodes;ni++) {
+				node=nodearr[ni];
+				// Process polish-notation input stack for each parameter.
+				// Remove inputs that turn out to be constant expressions.
+				let inarr=node.input,s=node.state;
+				let inputs=node.inputs,sidx=inputs;
+				for (let i=0;i<inputs;i++) {
+					let oparr=inarr[i];
+					if (oparr===null) {continue;}
+					sidx=sidx<i?sidx:i;
+					let oplen=oparr.length,h=0,iscon=1;
+					let v=0,n=null;
+					for (let j=0;j<oplen;) {
+						let op=oparr[j++];
+						if (op<OP) {
+							// New constant or node value.
+							nheap[h  ]=n;
+							vheap[h++]=v;
+							let x=oparr[j++];
+							if (op===CON) {v=x;n=null;}
+							else {n=x;v=n.value;iscon&=n.iscon;}
+						} else if (op<UNARY) {
+							if      (op===2) {v=-v;}
+							else if (op===3) {v=Math.floor(v);}
+							else if (op===4) {v=Math.abs(v);}
+						} else {
+							// Binary
+							let x=v;
+							n=nheap[--h];
+							v=vheap[  h];
+							if      (op=== 5) {v+=x;}
+							else if (op=== 6) {v-=x;}
+							else if (op=== 7) {v*=x;}
+							else if (op=== 8) {v%=x;}
+							else if (op=== 9) {v/=x;}
+							else if (op===10) {v=Math.pow(v,x);}
+							else if (op===11) {v=v<x?v:x;}
+							else if (op===12) {v=v>x?v:x;}
+							else if (op===13) {v=getval(n,x,sndfreq);}
+						}
+					}
+					if (iscon) {inarr[i]=null;}
+					while (h) {v+=vheap[--h];}
+					s[i]=v;
+				}
+				let type=node.type,iscon=0;
+				if (type===EXP) {
+					note=s[0];
+					iscon=sidx>=inputs;
+				} else if (type===ENV) {
+					// Attack, Sustain, Release
+					// Want: e^decay=eps, a+b*e^(decay*0)=1, a+b*e^(decay*1)=0
+					// eps=0.01, decay=ln(eps), b=1/(1-eps), a=1-b
+					const decay=-4.605170186,b=1.010101010,a=-0.010101010;
+					let atk=s[0]>0?s[0]:0,sus=atk+(s[1]>0?s[1]:0);
+					let r  =s[2]>0?s[2]:0,rel=sus+r,exp=s[3],t=s[5];
+					note=s[4];
+					s[5]=t+1/sndfreq;
+					if      (t>=rel) {note=0;iscon=sidx>2;}
+					else if (t> sus) {t=(t-sus)/r;note*=exp?a+b*Math.exp(decay*t):(1-t);}
+					else if (t< atk) {note*=t/atk;}
+				} else if (type<=SIN) {
+					// Oscillators
+					let freq=s[0],phase=s[1],hi=s[2],lo=s[3],acc=s[5];
+					let u=acc+phase;u-=Math.floor(u);
+					acc+=freq/sndfreq;s[5]=acc-Math.floor(acc);
+					if      (type===SQR) {u=u> 0.5?1:0;}
+					else if (type===PLS) {u=u>s[4]?1:0;}
+					else if (type===TRI) {u=(u>0.5?1-u:u)*2;}
+					else if (type===SIN) {u=(Math.sin(u*6.283185307)+1)*0.5;}
+					lo=lo===lo?lo:-hi;
+					hi=hi===hi?hi:-lo;
+					note=(1-u)*lo+u*hi;
+				} else if (type===NOI) {
+					// Noise
+					let hi=s[0],lo=s[1],val=s[2],inc=s[3];
+					s[2]=(val+inc)>>>0;
+					val+=val<<16;val^=val>>>12;
+					val+=val<< 2;val^=val>>>11;
+					val+=val<< 3;val^=val>>>10;
+					val+=val<< 5;val^=val>>> 8;
+					val+=val<<14;val^=val>>>11;
+					lo=lo===lo?lo:-hi;
+					hi=hi===hi?hi:-lo;
+					note=((val>>>0)/4294967295)*(hi-lo)+lo;
+				} else if (type===DEL) {
+					// Delay Filter
+					node.buf.push(s[1]);
+					note=getval(node,s[0],sndfreq);
+				} else if (type<=HSF) {
+					// Biquad Filter
+					// If inputs become constant, process the coefs once more.
+					if (sidx<3 || s[4]) {Audio._calcbiquadcoefs(s,type,s[0]/sndfreq,s[1],s[2]);}
+					s[4]=sidx<3?1:0;
+					// Process the input. Direct form 2 transposed.
+					let x=s[3];
+					note =s[7]*x+s[10];
+					s[10]=s[8]*x-s[ 5]*note+s[11];
+					s[11]=s[9]*x-s[ 6]*note;
+				}
+				note=note===note?note:0;
+				node.value=note;
+				// Remove constant nodes
+				if (iscon) {node.iscon=1;nidx=ni+1<nodes?nidx:0;}
+				else {nodearr[nidx++]=node;}
+			}
+			nodes=nidx;
+			// Add the note and mark silence if needed.
+			if (note<=-silthres || note>=silthres) {
+				let stop=sndidx+sillen;
+				sndstop=stop<maxlen?stop:maxlen;
+				silpos=sndidx+1;
+			}
+			if (sndidx>=sndlen) {
+				snd.resizelen(sndidx+1);
+				data=snd.data;
+				sndlen=data.length;
+			}
+			data[sndidx]=note;
+		}
+		snd.resizelen(silpos);
+		return snd;
+	}
+
+
+	// ----------------------------------------
+	// Default Sounds
+
+
+	static sfxlib={
+		// Misc
+		"explosion1":"#vol: 5 #freq: 300 #time: 2 #u: #freq #freq 1000 + / #noi: NOI #lpf: LPF F #freq B 1 A 1 #u - I #noi #bpf: BPF F #freq B 2 A #u I #noi #del: DEL T 0.15 #u * 0.75 + I 0.5 #u * 0.9 - #sig * #sig: #del #lpf #bpf #out: ENV A 0.01 R #time 0.01 - I #sig #vol *",
+		"explosion2":"#vol: 9 #freq: 100 #time: 2 #u: #freq #freq 1000 + / #noi: NOI #lpf: LPF F #freq B 1 A 1 #u - I #noi #bpf: BPF F #freq B 2 A #u I #noi #del: DEL T 0.15 #u * 0.75 + I 0.5 #u * 0.9 - #sig * #sig: #del #lpf #bpf #out: ENV A 0.01 R #time 0.01 - I #sig #vol *",
+		"gunshot1":"#vol: 5 #freq: 500 #time: .25 #u: #freq #freq 1000 + / #noi: NOI #lpf: LPF F #freq B 1 A 1 #u - I #noi #bpf: BPF F #freq B 2 A #u I #noi #del: DEL T 0.15 #u * 0.75 + I 0.5 #u * 0.9 - #sig * #sig: #del #lpf #bpf #out: ENV A 0.01 R #time 0.01 - I #sig #vol *",
+		"gunshot2":"#vol: 1 #freq: 1000 #time: .25 #u: #freq #freq 1000 + / #noi: NOI #lpf: LPF F #freq B 1 A 1 #u - I #noi #bpf: BPF F #freq B 2 A #u I #noi #del: DEL T 0.15 #u * 0.75 + I 0.5 #u * 0.9 - #sig * #sig: #del #lpf #bpf #out: ENV A 0.01 R #time 0.01 - I #sig #vol *",
+		"missile1":"#noi1: NOI H 1000 #noi2: #noi1 1 < -1 > #freq: TRI F 20 H 1000 L 100 #sigl: LPF F #freq I #noi2 B 1 #sigb: BPF F #freq I #noi2 B 2 #out: ENV A .015 R .985 I #sigl #sigb",
+		"electricity":"#freq: 159 #saw0: SAW F #freq #saw1: SAW F #freq 1.002 * #sig: LPF F 3000 I #saw0 #saw1 + 0.5 < -0.5 > #out: ENV S 2 I #sig",
+		"laser":"#vol: 1 #freq: 10000 #time: .25 #t: SAW F 1 #time / L 0 H #time #del1: DEL T #t .01 * I #sig -.35 * #del2: DEL T #t .10 * I #sig -.28 * #del3: DEL T #t .20 * I #sig -.21 * #del4: DEL T #t .60 * I #sig -.13 * #osc: SIN F #freq H 0.7 #sig: #osc #del1 #del2 #del3 #del4 #out: ENV A 0.01 R #time .01 - I #sig #vol *",
+		"thud":"#vol: 10 #freq: 80 #time: .2 #noi: NOI #bpf1: BPF F #freq B 2 I #noi #bpf2: BPF F #freq B 2 I #bpf1 #sig: #bpf2 #del #del: DEL T 0.003 I #bpf2 0.9 * #out: ENV R #time I #sig #vol *",
+		"marble":"#vol: .05 #freq: 7000 #time: .02 #noi: NOI #bpf1: BPF F #freq B 2 I #noi #bpf2: BPF F #freq B 2 I #bpf1 #sig: #bpf2 #del #del: DEL T 0.003 I #bpf2 0.9 * #out: ENV R #time I #sig #vol *",
+		// UI
+		"uiinc":"#vol: .05 #freq: 1500 #time: 0.1 #osc1: NOI H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 S #time .01 - .5 * R #time .01 - .5 * I #bpf #vol *",
+		"uidec":"#vol: .05 #freq: 1000 #time: 0.1 #osc1: NOI H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 S #time .01 - .5 * R #time .01 - .5 * I #bpf #vol *",
+		"uiconf":"#vol: .05 #freq: 4000 #time: 1.0 #osc1: NOI H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 R #time .01 - I #bpf #vol *",
+		"uierr":"#vol: .1 #freq: 400 #time: 0.5 #osc1: NOI H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 R #time .01 - I #bpf #vol *",
+		"uiclick":"#vol: .1 #freq: 180 #time: 0.1 #osc1: NOI H .4 #osc2: TRI F #freq #bpf: BPF F #freq B .0012 #freq * I #osc1 #osc2 #out: ENV A .01 R #time .01 - I #bpf #vol *",
+		// String
+		"string":"#vol: 0.2 #freq: 100 #time: 5 #samp: 0.1 #pick: 0.15 #rate: 0.5 #freq / 1.174 #PLAYFREQ / - #dec : 2 -600000 #rate * #time #PLAYFREQ * / ^ #e0: #pick #rate * #e1: #rate #e0 - #noi : NOI H 1.4 L 0.9 #excp: ENV A #e0 D #e1 I #noi #excn: ENV A #e1 D #e0 I #noi #p0: #p1 #p1: #delp #n0: #n1 #n1: #deln #delp: DEL T #rate I #excp #n0 -0.17 * #n1 -0.83 * #deln: DEL T #rate I #excn #p0 -0.17 * #p1 -0.83 * + #dec * #idxp: #samp #rate * #idxn: #rate #idxp - #sig : #delp #idxp @ #deln #idxn @ #init: ENV D #rate #rot : APF F #freq 1.15 * A #vol I #sig 1 #init - * #excp #init * #out : ENV A 0.001 S #time 0.101 - D 0.1 I #rot",
+		"bell":"#vol: 1 #freq: 120 #time: 3 #sin1: SIN F #freq 1.00 * H 0.500 #env1: ENV R #time 1 / I #sin1 #sin2: SIN F #freq 2.25 * H 0.250 #env2: ENV R #time 2 / I #sin2 #sin3: SIN F #freq 3.93 * H 0.125 #env3: ENV R #time 3 / I #sin3 #sin4: SIN F #freq 8.89 * H 0.125 #env4: ENV R #time 4 / I #sin4 #out: #env1 #env2 + #env3 + #env4 + #vol *",
+		// Percussion
+		"hihat":"#vol: 0.2 #freq: 7000 #time: 0.1 #sig: NOI H 0.7 #vol * #hpf: HPF F #freq I #sig #bpf: BPF F #freq 1.4 * I #sig #out: ENV A 0.005 R #time 0.005 - I #hpf #bpf",
+		"kick" :"#vol: 0.3 #freq: 80 #time: 0.2 #f: SAW F 1 #time / L #freq H #freq .25 * #sig1: NOI H 8 #sig2: TRI F #f H 1.8 #lpf: LPF F #f B 1.75 I #sig1 #sig2 #out: ENV A 0.005 R #time 0.005 - I #lpf #vol *",
+		"snare":"#vol: 0.1 #freq: 200 #time: 0.2 #f: SAW F 1 #time / L #freq H #freq .5 * #sig1: NOI H 1 #sig2: TRI F #f .5 * H 1 #hpf: HPF F #f I #sig1 #sig2 #lpf: LPF F 10000 I #hpf #out: ENV A 0.005 R #time 0.005 - I #lpf #vol *",
+		// Wind
+		"flute":"#vol: 1 #freq: 200 #time: 2.0 #noi: NOI #nenv: ENV S #time .5 * I #noi #lpf: LPF F #freq B 2 I #nenv #sig: #del -.95 * #lpf #del: DEL T .5 #freq / I #sig #out: #sig",
+		"tuba" :"#vol: 1 #freq: 300 #time: 2.0 #noi: NOI #nenv: ENV R #time I #noi #lpf: LPF F #freq I #nenv #sig: #del .95 * #lpf #del: DEL T .02 I #sig #out: #sig"
+	};
+
+
+	static sfxload(name,vol,freq,time) {
+		let str=Audio.sfxlib[name];
+		let sil=time;
+		if (str===undefined) {throw "unknown effect: "+name;}
+		if (vol !==undefined) {str=str.replace( /#vol: \S*/i,`#vol : ${ vol.toFixed(6)}`);}
+		if (freq!==undefined) {str=str.replace(/#freq: \S*/i,`#freq: ${freq.toFixed(6)}`);}
+		if (time!==undefined) {str=str.replace(/#time: \S*/i,`#time: ${time.toFixed(6)}`);}
+		else {time=5;sil=0.1;}
+		return Audio.SFX(str,time,sil);
+	}
+
+
+	static sfxplay(name,vol,freq,time) {
+		Audio.sfxload(name,vol,freq,time).play();
+	}
+
 }
 
 
 //---------------------------------------------------------------------------------
-// Physics - v1.03
-
-
-class PhyLink {
-
-	constructor(obj) {
-		this.prev=null;
-		this.next=null;
-		this.list=null;
-		this.obj=obj??null;
-		this.idx=null;
-	}
-
-
-	release() {
-		this.remove();
-	}
-
-
-	add(list) {
-		if (this.list!==list) {list.add(this);}
-	}
-
-
-	remove(clear) {
-		if (this.list!==null) {this.list.remove(this,clear);}
-	}
-
-}
-
-
-class PhyList {
-
-	constructor(ptr=null) {
-		this.head=null;
-		this.tail=null;
-		this.ptr=ptr;
-		this.count=0;
-	}
-
-
-	release(clear) {
-		let link=this.head;
-		while (link!==null) {
-			let next=link.next;
-			link.prev=null;
-			link.next=null;
-			link.list=null;
-			if (clear) {link.obj=null;}
-			link=next;
-		}
-		this.count=0;
-	}
-
-
-	*iter() {
-		let link=null,next=this.head;
-		while ((link=next)!==null) {
-			next=link.next;
-			yield link.obj;
-		}
-	}
-
-
-	add(link) {
-		this.addafter(link);
-	}
-
-
-	addafter(link,prev=null) {
-		// Inserts the link after prev.
-		link.remove();
-		let next=null;
-		if (prev!==null) {
-			next=prev.next;
-			prev.next=link;
-		} else {
-			next=this.head;
-			this.head=link;
-		}
-		link.prev=prev;
-		link.next=next;
-		link.list=this;
-		if (next!==null) {
-			next.prev=link;
-		} else {
-			this.tail=link;
-		}
-		this.count++;
-	}
-
-
-	addbefore(link,next=null) {
-		// Inserts the link before next.
-		link.remove();
-		let prev=null;
-		if (next!==null) {
-			prev=next.prev;
-			next.prev=link;
-		} else {
-			prev=this.tail;
-			this.tail=link;
-		}
-		link.prev=prev;
-		link.next=next;
-		link.list=this;
-		if (prev!==null) {
-			prev.next=link;
-		} else {
-			this.head=link;
-		}
-		this.count++;
-	}
-
-
-	remove(link,clear) {
-		if (link===null) {
-			return;
-		}
-		let prev=link.prev;
-		let next=link.next;
-		if (prev!==null) {
-			prev.next=next;
-		} else {
-			this.head=next;
-		}
-		if (next!==null) {
-			next.prev=prev;
-		} else {
-			this.tail=prev;
-		}
-		this.count--;
-		link.prev=null;
-		link.next=null;
-		link.list=null;
-		if (clear) {link.obj=null;}
-	}
-
-}
+// Physics - v2.02
 
 
 class PhyInteraction {
 
 	constructor(a,b) {
 		this.world=a.world;
-		this.worldlink=new PhyLink(this);
-		this.world.intrlist.add(this.worldlink);
+		this.worldlink=this.world.intrlist.add(this);
 		this.a=a;
 		this.b=b;
 		this.pmul=0;
 		this.vmul=0;
 		this.vpmul=0;
-		this.statictension=0;
-		this.staticdist=0;
+		this.friction=0;
 		this.dt=NaN;
 		this.push0=0;
 		this.updateconstants();
@@ -4948,8 +4662,8 @@ class PhyInteraction {
 		this.pmul=(a.pmul+b.pmul)*0.5;
 		this.vmul=a.vmul+b.vmul;
 		this.vpmul=(a.vpmul+b.vpmul)*0.5;
-		this.statictension=(a.statictension+b.statictension)*0.5;
-		this.staticdist=(a.staticdist+b.staticdist)*0.5;
+		let friction=(a.friction+b.friction)*0.5;
+		this.friction=friction>0?friction:0;
 	}
 
 
@@ -4972,10 +4686,10 @@ class PhyInteraction {
 
 class PhyBodyType {
 
-	constructor(world,id,damp,density,elasticity,push,statictension,staticdist) {
+	constructor(world,id,damp,density,elasticity,friction,push) {
 		this.world=world;
-		this.worldlink=new PhyLink(this);
-		this.bodylist=new PhyList();
+		this.worldlink=new List.Link(this);
+		this.bodylist=new List();
 		this.id=id;
 		this.intarr=[];
 		this.damp=damp;
@@ -4983,8 +4697,7 @@ class PhyBodyType {
 		this.pmul=push;
 		this.vmul=elasticity;
 		this.vpmul=0.95;
-		this.statictension=statictension;
-		this.staticdist=staticdist;
+		this.friction=friction;
 		this.dt =NaN;
 		this.dt0=0;
 		this.dt1=0;
@@ -5067,7 +4780,7 @@ class PhyBodyType {
 		//
 		this.dt=dt;
 		let damp=this.damp,idamp=1-damp;
-		let dt0=0,dt1=0,dt2=0;
+		let dt0,dt1,dt2;
 		if (damp<=1e-10) {
 			// Special case damping=0: just integrate.
 			dt0=1;
@@ -5116,14 +4829,12 @@ class PhyBody {
 	constructor(world,verts,pos,angle,type) {
 		type=type??world.deftype;
 		this.world=world;
-		this.worldlink=new PhyLink(this);
-		this.world.bodylist.addbefore(this.worldlink);
+		this.worldlink=world.bodylist.add(this);
 		this.deleted=false;
 		this.sleeping=false;
-		this.bondlist=new PhyList();
-		this.typelink=new PhyLink(this);
+		this.bondlist=new List();
+		this.typelink=type.bodylist.add(this);
 		this.type=type;
-		type.bodylist.add(this.typelink);
 		this.data={};
 		let vertarr=[];
 		this.volume=0;
@@ -5136,7 +4847,7 @@ class PhyBody {
 		let dim=world.dim,dim2=(dim*(dim-1))>>>1;
 		for (let v of verts) {vertarr.push(new Vector(v));}
 		this.vertarr=vertarr;
-		this.facearr=[];
+		// this.facearr=[];
 		this.type=type;
 		this.pos=new Vector(pos);
 		this.vel=new Vector(dim);
@@ -5144,15 +4855,15 @@ class PhyBody {
 		this.angle=(new Float64Array(dim2)).fill(0);
 		if (angle) {for (let i=0;i<dim2;i++) {this.angle[i]=angle[i];}}
 		this.mat=(new Matrix(dim)).one().rotate(this.angle);
-		this.inv=this.mat.inv();
 		this.updateconstants();
+		this.restpos=new Vector(this.pos);
 	}
 
 
 	release() {
 		if (this.deleted) {return;}
 		this.deleted=true;
-		let link=null;
+		let link;
 		while ((link=this.bondlist.head)!==null) {
 			link.obj.release();
 		}
@@ -5165,8 +4876,18 @@ class PhyBody {
 
 
 	invpos(v) {
-		let w=(new Vector(v)).isub(this.pos);
-		return this.mat.inv().mul(w);
+		// Since mat is orthonormal, inv(mat)=trans(mat).
+		let pos=this.pos,mat=this.mat;
+		let dim=pos.length;
+		let w=new Vector(dim);
+		for (let i=0;i<dim;i++) {
+			let m=i*dim;
+			let x=v[i]-pos[i];
+			for (let j=0;j<dim;j++) {
+				w[j]+=mat[m+j]*x;
+			}
+		}
+		return w;
 	}
 
 
@@ -5181,106 +4902,121 @@ class PhyBody {
 	bonditer() {return this.bondlist.iter();}
 
 
-	updateconstants() {
+	updateconstants(center=false) {
 		// Calculate mass and inertia.
 		let dim=this.world.dim,dim2=(dim*(dim-1))>>>1;
-		let dist=0;
-		for (let v of this.vertarr) {
-			dist+=v.sqr();
-		}
-		this.inertia=new Matrix(dim2,dim2);
-		if (this.vertarr.length===0) {
-			this.volume=0;
+		let vertarr=this.vertarr;
+		let verts=vertarr.length;
+		let volume;
+		let imat=new Matrix(dim2,dim2);
+		if (verts===0) {
+			volume=Infinity;
 		} else if (dim!==2) {
-			this.volume=1;
-			for (let i=0;i<dim2;i++) {
-				this.inertia[i*dim2+i]=dist;
-			}
+			volume=1;
+			let dist=0;
+			for (let v of vertarr) {dist+=v.sqr();}
+			for (let i=0;i<dim2;i++) {imat[i*dim2+i]=dist;}
 		} else {
-			let vertarr=this.vertarr;
-			let verts=vertarr.length;
-			// Find the left-most vertex.
-			let minv=vertarr[0];
+			// Given a set points, find the convex hull and sort counter-clockwise.
+			// Start with the bottom-most, left-most vertex.
+			let minx=Infinity,miny=Infinity;
 			let mini=0;
-			for (let i=1;i<verts;i++) {
-				let u=vertarr[i];
-				for (let d=0;d<dim;d++) {
-					let vx=minv[d],ux=u[d];
-					if (vx!==ux) {
-						if (vx>ux) {minv=u;mini=i;}
-						break;
-					}
+			for (let i=0;i<verts;i++) {
+				let v=vertarr[i],x=v[0],y=v[1];
+				if (miny>y || (miny===y && minx>x)) {
+					mini=i;
+					miny=y;
+					minx=x;
 				}
 			}
-			// Wrap around to find the hull.
-			vertarr[mini]=vertarr[0];
-			vertarr[0]=minv;
-			let hverts=1;
-			while (hverts<verts) {
-				mini=hverts;
-				minv=vertarr[mini];
-				let v0=vertarr[mini-1];
-				for (let i=0;i<verts;i++) {
-					let u=vertarr[i];
-					let dx0=minv[0]-v0[0],dy0=minv[1]-v0[1];
-					let dx1=u[0]-v0[0],dy1=u[1]-v0[1];
-					if (dx0*dy1-dy0*dx1<0) {
-						minv=u;
+			// Wrap around to find the hull. Use the dot product's sign to ensure
+			// consistent direction.
+			let vidx=0;
+			let dx=1,dy=0;
+			do {
+				let u=vertarr[mini],x0=u[0],y0=u[1];
+				vertarr[mini]=vertarr[vidx];
+				vertarr[vidx++]=u;
+				// Point back to the start.
+				mini=0;
+				let dx0=minx-x0,dy0=miny-y0;
+				let minmag=dx0*dx0+dy0*dy0;
+				let mindot=(dx*dx0+dy*dy0)>0?1:0;
+				for (let i=vidx;i<verts;i++) {
+					let v=vertarr[i];
+					let dx1=v[0]-x0,dy1=v[1]-y0;
+					let mag=dx1*dx1+dy1*dy1;
+					let crs=dx0*dy1-dy0*dx1;
+					let dot=(dx*dx1+dy*dy1)>0?1:0;
+					if (!(mag>1e-12)) {
+						vertarr[i--]=vertarr[--verts];
+					} else if (mindot<dot || (mindot===dot && (crs<0 || (crs===0 && minmag<mag)))) {
+						minmag=mag;
+						mindot=dot;
+						dx0=dx1;
+						dy0=dy1;
 						mini=i;
 					}
 				}
-				if (mini===0) {break;}
-				// if (mini<hverts) {throw "loop";}
-				vertarr[mini]=vertarr[hverts];
-				vertarr[hverts++]=minv;
-			}
-			vertarr=vertarr.slice(0,hverts);
+				dx=dx0;
+				dy=dy0;
+			} while (mini>0);
+			vertarr=vertarr.slice(0,vidx);
+			verts=vidx;
 			this.vertarr=vertarr;
-			// Calculate geometry.
-			let facearr=[];
-			let volume=0;
-			let v0=null,v1=vertarr[hverts-1],cen=new Vector(dim);
-			for (let i=0;i<hverts;i++) {
-				v0=v1;
-				v1=vertarr[i];
-				facearr.push([(i?i:hverts)-1,i]);
-				let cross=v0[0]*v1[1]-v1[0]*v0[1];
-				volume+=cross;
-				cen.iadd(v0.add(v1).imul(cross));
-			}
-			this.facearr=facearr;
-			volume*=0.5;
+			// Faces.
+			// let facearr=[];
+			// for (let i=0;i<verts;i++) {
+			// 	facearr.push([i,(i+1)%verts]);
+			// }
+			// this.facearr=facearr;
 			// Zero on center of mass.
-			cen.imul(1/(volume*6));
-			for (let v of vertarr) {
-				v.isub(cen);
+			let cenx=0,ceny=0;
+			if (center) {
+				volume=0;
+				let v=vertarr[verts-1],x1=v[0],y1=v[1];
+				for (let i=0;i<verts;i++) {
+					v=vertarr[i];
+					let x0=x1;x1=v[0];
+					let y0=y1;y1=v[1];
+					let xy=x0*y1-x1*y0;
+					volume+=xy;
+					cenx+=xy*(x0+x1);
+					ceny+=xy*(y0+y1);
+				}
+				this.volume=volume*0.5;
+				let den=1/(volume*3);
+				if (volume<1e-10 || verts<3) {
+					cenx=0,ceny=0;
+					for (v of vertarr) {cenx+=v[0];ceny+=v[1];}
+					den=1/verts;
+				}
+				cenx*=den;
+				ceny*=den;
+				this.pos[0]+=cenx;
+				this.pos[1]+=ceny;
 			}
-			this.pos.iadd(cen);
-			// Inertia.
+			// Inertia and volume.
+			volume=0;
 			let inertia=0;
-			for (let face of facearr) {
-				v0=vertarr[face[0]];
-				v1=vertarr[face[1]];
-				inertia+=v0.mul(v0)+v0.mul(v1)+v1.mul(v1);
+			let v=vertarr[verts-1];
+			let x1=v[0]-cenx,y1=v[1]-ceny;
+			for (let i=0;i<verts;i++) {
+				v=vertarr[i];
+				let x0=x1;x1=v[0]-cenx;v[0]=x1;
+				let y0=y1;y1=v[1]-ceny;v[1]=y1;
+				let xy=x0*y1-x1*y0;
+				let xx=x0+x1,yy=y0+y1;
+				volume +=xy;
+				inertia+=xy*(xx*xx-x0*x1+yy*yy-y0*y1);
 			}
-			inertia/=6;
-			this.inertia[0]=inertia;
-			this.volume=volume;
+			imat[0]=inertia/(volume*6);
+			this.volume=volume*0.5;
 		}
-		this.mass=this.type.density*this.volume;
-		try {this.inertiainv=this.inertia.inv();}
+		this.mass=this.type.density*volume;
+		this.inertia=imat;
+		try {this.inertiainv=imat.inv();}
 		catch {this.inertiainv=new Matrix(dim2,dim2);}
-	}
-
-
-	closestpoint(point) {
-		// Returns [overlapping, point] with a point on the border.
-		let world=this.world;
-		point=new Vector(point);
-		let dim=world.dim;
-		let cen=new Vector(dim),mat=(new Matrix(dim,dim)).one();
-		let col=world.closestpoint(this.vertarr,this.pos,this.mat,[point],cen,mat);
-		return [col[0],col[1]];
 	}
 
 
@@ -5290,30 +5026,152 @@ class PhyBody {
 		// pos+=vel*dt1+acc*dt2
 		// vel =vel*dt0+acc*dt1
 		let world=this.world;
-		let pe=this.pos,ve=this.vel;
+		let pos=this.pos,vel=this.vel;
 		let dim=world.dim,type=this.type;
-		let ge=type.gravity;
-		ge=(ge===null?world.gravity:ge);
+		let acc=type.gravity;
+		acc=(acc===null?world.gravity:acc);
 		let dt0=type.dt0,dt1=type.dt1,dt2=type.dt2;
+		const PI1=Math.PI,PI2=PI1*2;
+		let spin=this.spin,ang=this.angle;
+		let dim2=(dim*(dim-1))>>>1;
+		// If we haven't moved much, fix the position. This needs to be done before
+		// applying forces to allow the body to continue interacting with neighbors.
+		let restpos=this.restpos;
+		if (pos.dist2(restpos)<world.restdist) {
+			pos.set(restpos);
+		} else {
+			restpos.set(pos);
+		}
+		// Position
 		for (let i=0;i<dim;i++) {
-			let vel=ve[i],acc=ge[i];
-			pe[i]+=vel*dt1+acc*dt2;
-			ve[i] =vel*dt0+acc*dt1;
+			let v=vel[i],a=acc[i];
+			pos[i]+=v*dt1+a*dt2;
+			vel[i] =v*dt0+a*dt1;
 		}
 		// Spin.
-		const PI2=Math.PI*2;
-		let se=this.spin,ae=this.angle;
-		let dim2=(dim*(dim-1))>>>1;
 		for (let i=0;i<dim2;i++) {
-			let spin=se[i];
-			let ang=ae[i]+spin*dt1;
-			if (ang<0 || ang>PI2) {ang=(ang%PI2)+(ang<0?PI2:0);}
-			se[i]=spin*dt0;
-			ae[i]=ang;
+			let s=spin[i],a=ang[i]+s*dt1;
+			a-=Math.floor(a/PI2)*PI2;
+			spin[i]=s*dt0;
+			ang[i]=a;
 		}
-		this.mat.one().rotate(ae);
-		this.inv.set(this.mat).invert();
+		this.mat.one().rotate(ang);
 	}
+
+
+	static checkoverlap(a,b,acon,bcon) {
+		let avert=a.vertarr,bvert=b.vertarr;
+		let averts=avert.length,bverts=bvert.length;
+		if (!averts || !bverts) {return false;}
+		// Load transforms.
+		let amat=a.mat,apos=a.pos;
+		let amatxx=amat[0],amatxy=amat[1],amatx=apos[0];
+		let amatyx=amat[2],amatyy=amat[3],amaty=apos[1];
+		let adet=amatxx*amatyy-amatxy*amatyx;
+		let bmat=b.mat,bpos=b.pos;
+		let bmatxx=bmat[0],bmatxy=bmat[1],bmatx=bpos[0];
+		let bmatyx=bmat[2],bmatyy=bmat[3],bmaty=bpos[1];
+		let bdet=bmatxx*bmatyy-bmatxy*bmatyx;
+		// Find start of A.
+		let aidx=0,ainc=(adet>0?averts-1:1),acnt=averts;
+		let ax0=0,ay0=Infinity;
+		let ax1=0,ay1=0;
+		let v=avert[0],x=v[0],y=v[1];
+		let nx1=x*amatxx+y*amatxy;
+		let ny1=x*amatyx+y*amatyy;
+		for (let i=0,j=0;i<averts;i++) {
+			j+=(j<ainc?averts:0)-ainc;
+			v=avert[j];x=v[0];y=v[1];
+			let nx0=nx1,ny0=ny1;
+			nx1=x*amatxx+y*amatxy;
+			ny1=x*amatyx+y*amatyy;
+			if (ny0<ay0 || (ny0===ay0 && nx0<ax0)) {
+				aidx=j;
+				ax0=nx0;ax1=nx1;
+				ay0=ny0;ay1=ny1;
+			}
+		}
+		// Find start of B.
+		let bidx=0,binc=(bdet>0?bverts-1:1),bcnt=bverts;
+		let bx0=0,by0=-Infinity;
+		let bx1=0,by1=0;
+		v=bvert[0];x=v[0];y=v[1];
+		nx1=x*bmatxx+y*bmatxy;
+		ny1=x*bmatyx+y*bmatyy;
+		for (let i=0,j=0;i<bverts;i++) {
+			j+=(j<binc?bverts:0)-binc;
+			v=bvert[j];x=v[0];y=v[1];
+			let nx0=nx1,ny0=ny1;
+			nx1=x*bmatxx+y*bmatxy;
+			ny1=x*bmatyx+y*bmatyy;
+			if (ny0>by0 || (ny0===by0 && nx0>bx0)) {
+				bidx=j;
+				bx0=nx0;bx1=nx1;
+				by0=ny0;by1=ny1;
+			}
+		}
+		// Build the Minkowski difference.
+		let overlap=averts+bverts>3;
+		let mindist=Infinity;
+		let minax=0,minay=0;
+		let minbx=0,minby=0;
+		let offx=amatx-bmatx,offy=amaty-bmaty;
+		let dx=1,dy=0;
+		while (acnt>0 || bcnt>0) {
+			// Between A and B, pick the left-most side next.
+			let ax=ax0,ay=ay0,adx=ax1-ax0,ady=ay1-ay0;
+			let bx=bx0,by=by0,bdx=bx0-bx1,bdy=by0-by1;
+			let side=adx*bdy<ady*bdx?1:0;
+			let asign=acnt?(dx*adx+dy*ady>0?1:0):-1;
+			let bsign=bcnt?(dx*bdx+dy*bdy>0?1:0):-1;
+			if (asign!==bsign) {side=bsign>asign?1:0;}
+			if (!side) {
+				acnt--;
+				aidx+=(aidx<ainc?averts:0)-ainc;
+				v=avert[aidx];x=v[0];y=v[1];
+				ax0=ax1;ax1=x*amatxx+y*amatxy;
+				ay0=ay1;ay1=x*amatyx+y*amatyy;
+				dx=adx;dy=ady;
+			} else {
+				bcnt--;
+				bidx+=(bidx<binc?bverts:0)-binc;
+				v=bvert[bidx];x=v[0];y=v[1];
+				bx0=bx1;bx1=x*bmatxx+y*bmatxy;
+				by0=by1;by1=x*bmatyx+y*bmatyy;
+				dx=bdx;dy=bdy;
+			}
+			let px=bx-ax-offx,py=by-ay-offy;
+			if (px*dy>py*dx) {overlap=false;}
+			// Find the closest point on the manifold segment to (0,0).
+			let d=dx*dx+dy*dy;
+			let u=px*dx+py*dy;
+			u=u>0?(u<d?u/d:1):0;
+			let ux=dx*u;px-=ux;
+			let uy=dy*u;py-=uy;
+			let dist=px*px+py*py;
+			if (mindist>dist) {
+				mindist=dist;
+				if (side) {bx-=ux;by-=uy;}
+				else      {ax+=ux;ay+=uy;}
+				minax=ax;minay=ay;
+				minbx=bx;minby=by;
+			}
+		}
+		acon[0]=minax+amatx;acon[1]=minay+amaty;
+		bcon[0]=minbx+bmatx;bcon[1]=minby+bmaty;
+		return overlap;
+	}
+
+
+	/*closestpoint(point) {
+		// Returns [overlapping, point] with a point on the border.
+		let tmpvec=this.world.tmpvec;
+		let acon=tmpvec[0],bcon=tmpvec[1];
+		let a=this.anchor,b=this;
+		a.vertarr[0].set(point);
+		let col=PhyBody.checkoverlap(a,b,acon,bcon);
+		return [col,new Vector(bcon)];
+	}*/
 
 
 	static collide(a,b) {
@@ -5328,108 +5186,85 @@ class PhyBody {
 		amass=amass>=Infinity?1.0:amass/mass;
 		bmass=bmass>=Infinity?1.0:bmass/mass;
 		// Get the collision normal and contact points.
-		let apos=a.pos,bpos=b.pos;
-		let col=world.closestpoint(a.vertarr,apos,a.mat,b.vertarr,bpos,b.mat);
-		if (!col[0]) {return;}
-		let acon=col[1],bcon=col[2];
-		let norm=world.tmpvec[0];
+		let tmpvec=world.tmpvec;
+		let acon=tmpvec[5],bcon=tmpvec[6];
+		if (!PhyBody.checkoverlap(a,b,acon,bcon)) {
+			return;
+		}
+		let norm=tmpvec[0];
 		let push=0;
+		let apos=a.pos,bpos=b.pos;
 		for (let i=0;i<dim;i++) {
-			let x=acon[i]-bcon[i];
+			let ac=acon[i],bc=bcon[i],x=ac-bc;
 			norm[i]=x;
 			push+=x*x;
+			acon[i]=ac-apos[i];
+			bcon[i]=bc-bpos[i];
 		}
 		if (push<1e-10) {return;}
 		push=Math.sqrt(push);
-		// norm=|norm|, acon-=apos, bcon-=bpos
-		for (let i=0;i<dim;i++) {
-			norm[i]/=push;
-			acon[i]-=apos[i];
-			bcon[i]-=bpos[i];
-		}
 		// Calculate normal and perpendicular collision forces.
-		// If they're moving away, don't apply any force.
-		let intr=a.type.intarr[b.type.id];
-		let vel=world.tmpvec[1];
+		let vel=tmpvec[1];
 		let avel=a.vel,bvel=b.vel;
-		vel[0] =avel[0]-acon[1]*a.spin[0];
-		vel[1] =avel[1]+acon[0]*a.spin[0];
-		vel[0]-=bvel[0]-bcon[1]*b.spin[0];
-		vel[1]-=bvel[1]+bcon[0]*b.spin[0];
+		let aspin=a.spin,bspin=b.spin;
+		vel[0] =avel[0]-acon[1]*aspin[0];
+		vel[1] =avel[1]+acon[0]*aspin[0];
+		vel[0]-=bvel[0]-bcon[1]*bspin[0];
+		vel[1]-=bvel[1]+bcon[0]*bspin[0];
 		let ndot=0;
 		for (let i=0;i<dim;i++) {
-			ndot+=vel[i]*norm[i];
+			let n=norm[i]/push;
+			norm[i]=n;
+			ndot+=vel[i]*n;
 		}
+		// Friction vector.
+		// perp=vel-norm*(norm*vel)
+		let perp=tmpvec[4];
+		let pmag=0;
+		for (let i=0;i<dim;i++) {
+			let x=vel[i]-norm[i]*ndot;
+			perp[i]=x;
+			pmag+=x*x;
+		}
+		if (pmag>1e-10) {
+			pmag=Math.sqrt(pmag);
+			for (let i=0;i<dim;i++) {perp[i]/=pmag;}
+		} else {
+			pmag=0;
+		}
+		// Elastic coefficient. If they're moving away, don't apply any force.
+		let intr=a.type.intarr[b.type.id];
 		let nmag=ndot>0?ndot:0;
 		nmag=nmag*intr.vmul+push*intr.vpmul;
 		push*=intr.push0;
-		// Add static friction bonds.
-		let staticdist=intr.staticdist;
-		let bonded=null,staticbond=false;
-		// Get inverse contact points.
-		let ainv=world.tmpvec[2],binv=world.tmpvec[3];
-		let amat=a.inv,bmat=b.inv;
-		let ai=0,bi=0;
-		for (let d=0;d<dim;d++) {
-			let ax=0,bx=0;
-			for (let i=0;i<dim;i++) {
-				ax+=amat[ai++]*acon[i];
-				bx+=bmat[bi++]*bcon[i];
-			}
-			ainv[d]=ax;
-			binv[d]=bx;
-		}
-		if (staticdist>0 && intr.statictension>0) {
-			// Find any bonds close to the contact points.
-			let dist2=staticdist*staticdist;
-			let al=a.bondlist,bl=b.bondlist;
-			let link=(al.count<bl.count?al:bl).head;
-			while (link!==null) {
-				let bond=link.obj;
-				link=link.next;
-				let u=bond.a,v=bond.b;
-				let ucon=bond.apos,vcon=bond.bpos;
-				if (v===a) {
-					v=u;u=bond.b;
-					vcon=ucon;ucon=bond.bpos;
-				}
-				if (u===a && v===b) {
-					bonded=bond;
-					// if (bond.breakdist<Infinity) {
-					let d0=0,d1=0;
-					for (let i=0;i<dim;i++) {
-						let x=ucon[i]-ainv[i];d0+=x*x;
-						let y=vcon[i]-binv[i];d1+=y*y;
-					}
-					if (d0<dist2 || d1<dist2) {
-						staticbond=true;
-						break;
-					}
-				}
-			}
-		}
 		// If we have a callback, allow it to handle the collision.
 		let callback=world.collcallback;
-		if (callback!==null && !callback(intr,a,acon,b,bcon,norm,nmag,push,bonded)) {return;}
-		if (!staticbond && intr.statictension>0 && intr.staticdist>0) {
-			let bond=world.createbond(a,ainv,b,binv,0,intr.statictension);
-			bond.breakdist=intr.staticdist;
-		}
-		// Apply forces and separate.
+		if (callback!==null && !callback(intr,a,acon,b,bcon,norm,nmag,push)) {return;}
+		// Normal
 		let ainertia=amass*a.inertiainv[0],binertia=bmass*b.inertiainv[0];
 		let ancross=acon[0]*norm[1]-acon[1]*norm[0];
 		let bncross=bcon[0]*norm[1]-bcon[1]*norm[0];
 		let nden=amass+bmass+ainertia*ancross*ancross+binertia*bncross*bncross;
 		nmag/=nden;
+		// Friction
+		let apcross=acon[0]*perp[1]-acon[1]*perp[0];
+		let bpcross=bcon[0]*perp[1]-bcon[1]*perp[0];
+		let pden=amass+bmass+ainertia*apcross*apcross+binertia*bpcross*bpcross;
+		pmag/=pden;
+		let fric=nmag*intr.friction;
+		pmag=pmag>-fric?pmag:-fric;
+		pmag=pmag< fric?pmag: fric;
+		// Apply forces
 		for (let i=0;i<dim;i++) {
-			let n=norm[i];
-			apos[i]-=amass*n*push;
-			avel[i]-=amass*n*nmag;
-			bpos[i]+=bmass*n*push;
-			bvel[i]+=bmass*n*nmag;
+			let n=norm[i],tpos=n*push;
+			let tvel=n*nmag+perp[i]*pmag;
+			apos[i]-=amass*tpos;
+			avel[i]-=amass*tvel;
+			bpos[i]+=bmass*tpos;
+			bvel[i]+=bmass*tvel;
 		}
-		a.spin[0]-=ainertia*ancross*nmag;
-		b.spin[0]+=binertia*bncross*nmag;
+		aspin[0]-=ainertia*(ancross*nmag+apcross*pmag);
+		bspin[0]+=binertia*(bncross*nmag+bpcross*pmag);
 	}
 
 }
@@ -5439,21 +5274,18 @@ class PhyBond {
 
 	constructor(world,a,apos,b,bpos,dist,tension) {
 		this.world=world;
-		this.worldlink=new PhyLink(this);
-		this.world.bondlist.add(this.worldlink);
+		this.worldlink=world.bondlist.add(this);
 		this.deleted=false;
 		this.a=a;
-		this.apos=new Vector(apos);
 		this.b=b;
+		this.apos=new Vector(apos);
 		this.bpos=new Vector(bpos);
+		this.alink=a.bondlist.add(this);
+		this.blink=b.bondlist.add(this);
 		if (!(dist>=0)) {dist=this.relapos().dist(this.relbpos());}
 		this.dist=dist;
 		this.breakdist=Infinity;
 		this.tension=tension;
-		this.alink=new PhyLink(this);
-		this.blink=new PhyLink(this);
-		this.a.bondlist.add(this.alink);
-		this.b.bondlist.add(this.blink);
 		this.data={};
 	}
 
@@ -5608,12 +5440,15 @@ class PhyBroadphase {
 		let world=this.world;
 		let dim=world.dim;
 		let bodycnt=world.bodylist.count;
-		this.bodycnt=bodycnt;
-		if (bodycnt===0) {return;}
+		if (!bodycnt) {
+			this.bodycnt=0;
+			return;
+		}
 		// Allocate working arrays.
 		let dim2=2*dim,nodesize=3+dim2;
 		let sortstart=nodesize*(bodycnt*2-1);
-		let treesize=sortstart*2;
+		let leafstart=sortstart+bodycnt;
+		let treesize=leafstart+bodycnt*nodesize;
 		let memi=this.memi32;
 		if (memi.length<treesize) {
 			memi=new Int32Array(treesize*2);
@@ -5623,49 +5458,52 @@ class PhyBroadphase {
 		}
 		let memf=this.memf32;
 		// Store bodies and their bounds. body_id*2+sleeping.
-		let leafstart=sortstart+bodycnt;
 		let slack=(1+this.slack)*0.5;
-		let leafidx=leafstart;
 		let bodyarr=this.bodyarr;
 		let bodylink=world.bodylist.head;
-		let tmpbnd=new Float32Array(dim*2);
-		for (let i=0;i<bodycnt;i++) {
+		bodycnt=0;
+		while (bodylink) {
 			let body=bodylink.obj;
 			bodylink=bodylink.next;
-			bodyarr[i]=body;
-			memi[leafidx++]=(i<<1)|(body.sleeping?1:0);
-			memi[sortstart+i]=leafidx;
+			// Reject empty bodies.
+			let varr=body.vertarr;
+			let vlen=varr.length;
+			if (!vlen) {continue;}
+			let leafidx=leafstart+(1+dim2)*bodycnt;
+			memi[leafidx++]=(bodycnt<<1)|(body.sleeping?1:0);
+			memi[sortstart+bodycnt]=leafidx;
+			bodyarr[bodycnt++]=body;
 			// Find the bounding box of the transformed body.
 			let pos=body.pos,mat=body.mat;
 			for (let d=0;d<dim;d++) {
-				tmpbnd[d*2  ]= Infinity;
-				tmpbnd[d*2+1]=-Infinity;
-			}
-			for (let v of body.vertarr) {
-				let midx=0;
-				for (let d=0;d<dim;d++) {
-					let d2=d+d;
-					let x=pos[d];
-					for (let j=0;j<dim;j++) {
-						x+=mat[midx++]*v[j];
-					}
-					let y=tmpbnd[d2];
-					tmpbnd[d2]=x<y?x:y;
-					y=tmpbnd[++d2];
-					tmpbnd[d2]=x>y?x:y;
+				let min=Infinity,max=-Infinity;
+				let midx=d*dim;
+				for (let i=0;i<vlen;i++) {
+					let v=varr[i],x=0;
+					for (let j=0;j<dim;j++) {x+=mat[midx+j]*v[j];}
+					min=min<x?min:x;
+					max=max>x?max:x;
 				}
-			}
-			for (let d=0;d<dim2;d+=2) {
-				let min=tmpbnd[d],max=tmpbnd[d+1];
-				let cen=(max+min)*0.5,dev=(max-min)*slack;
-				memf[leafidx++]=cen-dev;
-				memf[leafidx++]=cen+dev;
+				let dev=(max-min)*slack;
+				let cen=(max+min)*0.5+pos[d];
+				min=cen-dev;
+				max=cen+dev;
+				// Reject bodies with degenerate coordinates.
+				if (!(min<Infinity && max>-Infinity)) {
+					bodycnt--;
+					break;
+				}
+				memf[leafidx++]=min;
+				memf[leafidx++]=max;
 			}
 		}
+		this.bodycnt=bodycnt;
+		if (!bodycnt) {return;}
 		memi[1]=-1;
 		memi[2]=sortstart+bodycnt;
+		let workstop=nodesize*(bodycnt*2-1);
 		let worklo=sortstart;
-		for (let work=0;work<sortstart;work+=nodesize) {
+		for (let work=0;work<workstop;work+=nodesize) {
 			// Pop the top working range off the stack.
 			let workhi=memi[work+2],workcnt=workhi-worklo;
 			if (workcnt===1) {worklo++;continue;}
@@ -5710,15 +5548,17 @@ class PhyBroadphase {
 			memi[work+2]=r;
 		}
 		// Set parents and bounding boxes.
-		for (let n=sortstart-nodesize;n>=0;n-=nodesize) {
+		for (let n=workstop-nodesize;n>=0;n-=nodesize) {
 			let l=n+nodesize,r=memi[n+2],ndim=n+nodesize;
 			if (r>=sortstart) {
+				// Leaf
 				l=memi[r-1];r=l;
 				let a=memi[l-1];
-				memi[n+2]=a>>>1;
-				memi[n  ]=((a&1)<<1)|1;
+				memi[n+2]=a>>>1; // body_idx
+				memi[n  ]=((a&1)<<1)|1; // sleeping|is_leaf
 			} else {
-				memi[n  ]=memi[l]&memi[r]&2;
+				// Parent
+				memi[n  ]=memi[l]&memi[r]&2; // sleeping|is_parent
 				memi[l+1]=n;l+=3;
 				memi[r+1]=n;r+=3;
 			}
@@ -5737,58 +5577,46 @@ class PhyBroadphase {
 		// collision order.
 		let bodycnt=this.bodycnt;
 		if (bodycnt<=1) {return;}
+		this.bodycnt=0;
 		let nodesize=3+this.world.dim*2;
-		let treeend=nodesize*(bodycnt*2-1);
 		let memi=this.memi32;
 		let memf=this.memf32;
 		let bodyarr=this.bodyarr;
 		let collide=PhyBody.collide;
-		// Randomly flip the left and right children and repack them.
-		// Also find the next node to skip AABB's we've already checked.
-		let randstart=treeend;
-		let randend=randstart+treeend;
+		// Skip traversal by setting node.parent to node.next.
+		let randstart=nodesize*(bodycnt*2-1);
+		let randend=randstart;
 		let rnd=this.world.rnd;
-		let swap=0;
-		memi[randstart  ]=0;
-		memi[randstart+1]=randend;
-		memi[randstart+2]=treeend;
-		for (let n=randstart;n<randend;n+=nodesize) {
-			let orig=memi[n  ];
+		memi[1]=randstart<<2;
+		for (let n=nodesize;n<randstart;n+=nodesize) {
+			let flag=memi[n];
+			// if root: next=end
+			// if node=parent.right: next=parent.next
+			// if node=parent.left : next=parent.right
 			let next=memi[n+1];
-			let cnt =memi[n+2]-nodesize;
-			// Copy original right child and AABB.
-			let u=n+2,v=orig+2,stop=n+nodesize;
-			while (u<stop) {memi[u++]=memi[v++];}
-			// Set the flags on .next.
-			let f=memi[orig];
-			memi[n+1]=(next<<2)|f;
-			if (f&1) {continue;}
-			// Randomly swap the children.
-			let r=memi[orig+2];
-			let l=orig+nodesize;
-			if (swap<=1) {swap=rnd.getu32()|0x80000000;}
-			if (swap&1) {let tmp=l;l=r;r=tmp;}
-			swap>>>=1;
-			let lcnt=(l<r?0:cnt)+r-l,rcnt=cnt-lcnt;
-			let lidx=n+nodesize,ridx=lidx+lcnt;
-			memi[lidx  ]=l;
-			memi[lidx+1]=ridx;
-			memi[lidx+2]=lcnt;
-			memi[ridx  ]=r;
-			memi[ridx+1]=next;
-			memi[ridx+2]=rcnt;
+			if (n===next+nodesize) {
+				next=memi[next+2];
+			} else {
+				next=memi[next+1]>>>2;
+			}
+			if (flag&1) {
+				let cnt=(++randend)-randstart;
+				let j=randstart+rnd.mod(cnt);
+				memi[randend-1]=memi[j];
+				memi[j]=(n<<2)|flag;
+			}
+			memi[n+1]=(next<<2)|flag;
 		}
 		// Process leaves left to right.
-		for (let n=randstart;n<randend;n+=nodesize) {
-			let node=memi[n+1];
-			if (!(node&1)) {continue;}
-			let sleeping=node&2;
-			let body=bodyarr[memi[n+2]];
-			let nbnd=n+3,ndim=n+nodesize;
+		for (let n=randstart;n<randend;n++) {
+			let node=memi[n],sleep=node&2;
 			node>>>=2;
-			while (node<randend) {
+			let body=bodyarr[memi[node+2]];
+			let nbnd=node+3,ndim=node+nodesize;
+			node=memi[node+1]>>>2;
+			while (node<randstart) {
 				let next=memi[node+1];
-				if (!(sleeping&next)) {
+				if (!(sleep&next)) {
 					// Down - check for overlap.
 					let u=nbnd,v=node+3;
 					while (u<ndim && memf[u]<=memf[v+1] && memf[v]<=memf[u+1]) {u+=2;v+=2;}
@@ -5807,28 +5635,27 @@ class PhyBroadphase {
 
 class PhyWorld {
 
-	constructor(dim,gravity=0.2,statictension=50.0,staticdist=0.005) {
+	constructor(dim,gravity=0.2) {
 		this.dim=dim;
 		this.maxsteptime=1/180;
 		this.rnd=new Random();
 		this.tmpvec=[];
-		for (let i=0;i<4;i++) {this.tmpvec.push(new Vector(dim));}
+		for (let i=0;i<7;i++) {this.tmpvec.push(new Vector(dim));}
 		this.gravity=new Vector(dim);
 		this.gravity[dim-1]=gravity;
-		this.typelist=new PhyList();
-		this.intrlist=new PhyList();
-		this.bodylist=new PhyList();
-		this.bondlist=new PhyList();
+		this.typelist=new List();
+		this.intrlist=new List();
+		this.bodylist=new List();
+		this.bondlist=new List();
 		this.bondarr =[];
 		this.broad=new PhyBroadphase(this);
 		this.stepcallback=null;
 		this.collcallback=null;
 		this.data={};
-		this.epainit();
 		// Default type
-		this.deftension=statictension;
-		this.defdist=staticdist;
 		this.deftype=this.createbodytype();
+		this.anchor=this.createbody([],new Vector(dim));
+		this.anchor.worldlink.release();
 	}
 
 
@@ -5845,7 +5672,7 @@ class PhyWorld {
 	bonditer() {return this.bondlist.iter();}
 
 
-	createbodytype(damp=0.02,density=1,elasticity=0.95,push=1,statictension,staticdist) {
+	createbodytype(damp=0.02,density=1,elasticity=0.95,friction=0.25,push=1) {
 		// Assume types are sorted from smallest to largest.
 		// Find if there's any missing ID or add to the end.
 		let link=this.typelist.head;
@@ -5856,9 +5683,7 @@ class PhyWorld {
 			id=nextid+1;
 			link=link.next;
 		}
-		statictension=statictension??this.deftension;
-		staticdist=staticdist??this.defdist;
-		let type=new PhyBodyType(this,id,damp,density,elasticity,push,statictension,staticdist);
+		let type=new PhyBodyType(this,id,damp,density,elasticity,friction,push);
 		this.typelist.addbefore(type.worldlink,link);
 		link=this.typelist.head;
 		while (link!==null) {
@@ -5886,12 +5711,13 @@ class PhyWorld {
 	}
 
 
-	createsphere(sides,detail,pos,angle,type) {
+	createsphere(rads,detail,pos,angle,type) {
 		if (isNaN(detail) || detail<3) {throw "no detail";}
+		if (!rads.length) {rads=[rads,rads];}
 		let vertarr=[];
 		for (let i=0;i<detail;i++) {
 			let ang=Math.PI*2*i/detail;
-			let v=new Vector([Math.cos(ang)*sides[0],Math.sin(ang)*sides[1]]);
+			let v=new Vector([Math.cos(ang)*rads[0],Math.sin(ang)*rads[1]]);
 			vertarr.push(v);
 		}
 		return this.createbody(vertarr,pos,angle,type);
@@ -5929,6 +5755,8 @@ class PhyWorld {
 		// Process the simulation in multiple steps if time is too large.
 		if (time<1e-9 || isNaN(time)) {return;}
 		let dt=this.maxsteptime;
+		let restdist=this.gravity.mag()*dt*dt*3;
+		this.restdist=restdist*restdist;
 		let steps=time<=dt?1:Math.ceil(time/dt);
 		if (steps<Infinity) {dt=time/steps;}
 		let rnd=this.rnd;
@@ -5973,340 +5801,6 @@ class PhyWorld {
 			this.broad.build();
 			this.broad.collide();
 		}
-	}
-
-
-	// ----------------------------------------
-	// Collisions
-
-
-	epainit() {
-		let dim=this.dim,dim1=(dim+1)*dim;
-		this.colepaarr=[];
-		this.coltmpvertarr=[new Float64Array(0),new Float64Array(0)];
-		this.coldif=new Float64Array(dim1);
-		this.colmat=new Float64Array(dim1);
-		this.colvertarr=new Float64Array(dim1);
-		this.colvertid=new Int32Array(dim+1);
-		this.colprevid=new Int32Array(dim+1);
-		this.colweight=new Float64Array(dim);
-		this.colepacmp=function epacmp(a,b) {
-			// If distances are the same, sort by vertices to detect duplicates.
-			let ad=a.dist,bd=b.dist;
-			// if (d<-1e-10 || d>1e-10) {return d<0?-1:1;}
-			if (ad!==bd) {return ad<bd?-1:1;}
-			let as=a.vertid,bs=b.vertid;
-			for (let i=0;i<dim;i++) {
-				let av=as[i],bv=bs[i];
-				if (av!==bv) {return av<bv?-1:1;}
-			}
-			return 0;
-		};
-		this.epaalloc(dim+1);
-	}
-
-
-	epaalloc(len) {
-		let epaarr=this.colepaarr;
-		if (len>epaarr.length) {
-			let dim=this.dim;
-			while (len&(len+1)) {len|=len>>>1;}
-			while (epaarr.length<=len) {
-				epaarr.push({
-					vertid:new Int32Array(dim),
-					weight:new Float64Array(dim),
-					norm:new Float64Array(dim),
-					dist:0
-				});
-			}
-			this.colepaarr=epaarr;
-		}
-		return epaarr;
-	}
-
-
-	closestpoint(_avertarr,_apos,_amat,_bvertarr,_bpos,_bmat) {
-		// GJK
-		// Determines if bodies are colliding.
-		// Doesn't use constant memory.
-		// Finds minimum separating vector.
-		// Inline everything for performance.
-		// EPA
-		//      vert IDs [D]
-		//      weights  [D]
-		//      normal   [D]
-		//      dist
-		let dim=this.dim;
-		let averts=_avertarr.length,bverts=_bvertarr.length;
-		if (!dim) {return [(averts>0 && bverts>0),new Vector(0),new Vector(0)];}
-		// Pick an initial direction. Any will work, but B.pos-A.pos works best.
-		let dif=this.coldif;
-		let normsum=0;
-		for (let i=0;i<dim;i++) {
-			let x=_bpos[i]-_apos[i];
-			dif[i]=x;
-			normsum+=x*x;
-		}
-		// Pretransform the vertices. Flatten arrays to [x0,y0,z0,x1,y1,z1,...].
-		for (let side=0;side<2;side++) {
-			let srcarr=side?_bvertarr:_avertarr;
-			let dstarr=this.coltmpvertarr[side];
-			let verts=srcarr.length,vertlen=verts*dim;
-			if (dstarr.length<vertlen) {
-				dstarr=new Float64Array(vertlen*2);
-				this.coltmpvertarr[side]=dstarr;
-			}
-			let mat=side?_bmat:_amat;
-			// mat*v+vec
-			for (let s=0,d=0;s<verts;s++) {
-				let v=srcarr[s];
-				for (let i=0,m=0;i<dim;i++) {
-					let x=side?dif[i]:0;
-					for (let j=0;j<dim;j++) {x+=mat[m++]*v[j];}
-					dstarr[d++]=x;
-				}
-			}
-		}
-		let avertlen=averts*dim,bvertlen=bverts*dim;
-		let avertarr=this.coltmpvertarr[0],bvertarr=this.coltmpvertarr[1];
-		if (normsum<1e-10) {dif[0]=1;}
-		let mat=this.colmat;
-		let vertarr=this.colvertarr;
-		let vertid=this.colvertid;
-		let previd=this.colprevid;
-		let weight=this.colweight;
-		previd.fill(-1);
-		// Setup EPA memory.
-		let epaarr=this.colepaarr;
-		let epaalloc=epaarr.length;
-		let epacmp=this.colepacmp;
-		let epalen=-1,epachild=0;
-		let epaprev=null;
-		// Stop searching for a separating vector at (a.verts+b.verts+1)^2.
-		let verts=1,reject=-1;
-		let test=0,tests=(averts+bverts+1)*(averts+bverts+1);
-		for (test=0;test<tests || epalen>=0;test++) {
-			let norm=dif;
-			let mask=1<<verts;
-			let dist=0;
-			if (epalen>=0) {
-				// If we've added child EPA faces, sort them.
-				if (epachild) {
-					for (let child=0;child<verts;child++) {
-						let i=epalen++;
-						let epa=epaarr[i];
-						while (i>0) {
-							let j=(i-1)>>>1;
-							let p=epaarr[j];
-							if (epacmp(p,epa)<0) {break;}
-							epaarr[i]=p;
-							i=j;
-						}
-						epaarr[i]=epa;
-					}
-					epachild=0;
-				}
-				// Find the next closest simplex.
-				let epa=epaarr[0];
-				let last=epaarr[--epalen];
-				let idx=0;
-				while (true) {
-					let i0=idx*2+1,i1=i0+1;
-					if (i0>=epalen) {break;}
-					if (i1>=epalen) {i1=i0;}
-					let e0=epaarr[i0],e1=epaarr[i1];
-					if (epacmp(e0,e1)>0) {i0=i1;e0=e1;}
-					if (epacmp(e0,last)>=0) {break;}
-					epaarr[idx]=e0;
-					idx=i0;
-				}
-				epaarr[idx]=last;
-				epaarr[epalen]=epa;
-				// Prevent backtracking and duplicates.
-				if (epaprev!==null && epacmp(epaprev,epa)>=0) {continue;}
-				if (epalen+verts+1>epaalloc) {
-					epaarr=this.epaalloc(epalen+verts+1);
-					epaalloc=epaarr.length;
-				}
-				// Move the current EPA to the end so it isn't overwritten.
-				epaprev=epa;
-				epaarr[epalen]=epaarr[epaalloc-1];
-				epaarr[epaalloc-1]=epaprev;
-				for (let i=0;i<dim;i++) {vertid[i]=epa.vertid[i];}
-				norm=epa.norm;
-				dist=epa.dist;
-				mask--;
-			}
-			// Find new supports. Direction is stored in dif[0...dim].
-			if (reject<0) {
-				let max=-Infinity,min=Infinity;
-				let a=0,b=0;
-				// Find max(A.verts*norm);
-				for (let i=0;i<avertlen;i+=dim) {
-					let p=0;
-					for (let j=0;j<dim;j++) {p+=avertarr[i+j]*norm[j];}
-					if (max<p) {max=p;a=i;}
-				}
-				// Find min(B.verts*bnorm)
-				for (let i=0;i<bvertlen;i+=dim) {
-					let p=0;
-					for (let j=0;j<dim;j++) {p+=bvertarr[i+j]*norm[j];}
-					if (min>p) {min=p;b=i;}
-				}
-				// If we have a separating vector or can't expand the EPA.
-				if (max-min-dist<1e-10) {break;}
-				let id=a*bvertlen+b,i=verts-1;
-				while (i>0 && vertid[i-1]>id) {
-					vertid[i]=vertid[i-1];
-					i--;
-				}
-				vertid[i]=id;
-			}
-			// Calculate the current set of minkowski vertices A.vert(i)-B.vert(j).
-			for (let i=0;i<verts;i++) {
-				let id=vertid[i];
-				if (previd[i]!==id) {
-					previd[i]=id;
-					let a=~~(id/bvertlen),b=id%bvertlen,d=i*dim;
-					for (let j=0;j<dim;j++) {vertarr[d+j]=avertarr[a+j]-bvertarr[b+j];}
-				}
-			}
-			// Find the closest point in a set of vertices to another point.
-			// Use linear algebra to compute the barycenter coordinates of the set.
-			while (--mask>0) {
-				// di = vi - v0
-				// dP =  P - v0, put in row 0
-				let vidx=dim,cols=0,v0=0;
-				for (let i=0;i<verts;i++) {
-					if (!(mask&(1<<i))) {continue;}
-					let r=i*dim;
-					if (!cols++) {v0=r;continue;}
-					for (let j=0;j<dim;j++) {dif[vidx++]=vertarr[r+j]-vertarr[v0+j];}
-				}
-				for (let j=0;j<dim;j++) {dif[j]=-vertarr[v0+j];}
-				// Create matrix. Note the solution column is on the left for efficiency.
-				// [ d1*dP | d1*d1 d1*d2 d1*d3 ... ]
-				// [ d2*dP | d2*d1 d2*d2 d2*d3 ... ]
-				let rows=cols-1,elems=rows*cols;
-				for (let i=1;i<cols;i++) {
-					let rvec=i*dim;vidx=0;
-					for (let j=0;j<=i;j++) {
-						let dot=0;
-						for (let k=0;k<dim;k++) {
-							dot-=dif[rvec+k]*dif[vidx++];
-						}
-						mat[(i-1)*cols+j]=dot;
-						if (j) {mat[(j-1)*cols+i]=dot;}
-					}
-				}
-				// Row reduce the matrix.
-				// [ u3 | 0 0 1 ]
-				// [ u2 | 0 1 0 ]
-				// [ u1 | 1 0 0 ]
-				for (let i=0;i<rows;i++) {
-					// Find the largest element in column i.
-					let row=i*cols,off=rows-i,last=row+off;
-					let src=0,dst=last;
-					let max=0;
-					for (let r=last;r<elems;r+=cols) {
-						let x=mat[r],a=x>0?x:-x;
-						if (max<a) {max=a;src=r;}
-					}
-					// Normalize and move picked row.
-					max=max>1e-10?1/mat[src]:0;
-					while (dst>=row) {
-						let a=mat[dst],b=mat[src];
-						mat[src--]=a;
-						mat[dst--]=b*max;
-					}
-					// Reduce other rows.
-					for (let r=off;r<elems;r+=cols) {
-						if (r===last) {continue;}
-						dst=r;src=last;
-						let mul=mat[dst];
-						while (src>row) {
-							mat[--dst]-=mul*mat[--src];
-						}
-					}
-				}
-				// The first column of mat holds the barycenter coordinates.
-				// Find a new direction. Store in dif[0...dim].
-				reject=-1;
-				vidx=dim;
-				let u0=1,min=0;
-				for (let i=1;i<=rows;i++) {
-					let u=mat[elems-i*cols];
-					for (let j=0;j<dim;j++) {
-						dif[j]-=u*dif[vidx++];
-					}
-					if (min>u) {min=u;reject=i;}
-					weight[i]=u;
-					u0-=u;
-				}
-				if (min>u0) {min=u0;reject=0;}
-				weight[0]=u0;
-				if (epalen>=0) {
-					// Check all combinations for the closest point.
-					if (reject>=0) {continue;}
-					dist=0;
-					for (let i=0;i<dim;i++) {
-						let x=dif[i];
-						dist+=x*x;
-					}
-					for (let child=0;child<verts;child++) {
-						// Record the new EPA face. NaN distances can occur.
-						let bit=1<<child;
-						let epa=epaarr[epalen+child];
-						let edist=(epachild&bit)?epa.dist:Infinity;
-						if (edist>dist && !(mask&bit)) {
-							epa.dist=dist;
-							epachild|=bit;
-							let wpos=0;
-							let enorm=epa.norm,eweight=epa.weight,evertid=epa.vertid;
-							for (let i=0;i<dim;i++) {
-								let j=i+(i>=child);
-								enorm[i]=-dif[i];
-								eweight[i]=((mask>>>j)&1)?weight[wpos++]:0;
-								evertid[i]=vertid[j];
-							}
-						}
-					}
-				} else if (verts<=dim) {
-					verts++;
-					reject=-1;
-					break;
-				} else if (reject>=0) {
-					verts--;
-					for (let i=reject;i<verts;i++) {vertid[i]=vertid[i+1];}
-					break;
-				} else {
-					// The polygons are colliding so build the EPA.
-					epalen=0;
-				}
-			}
-		}
-		if (epaprev!==null) {
-			// Calculate contact points based on weights.
-			let apos=_apos;
-			let ap=new Vector(apos),bp=new Vector(apos);
-			for (let i=0;i<dim;i++) {
-				let w =epaprev.weight[i];
-				let id=epaprev.vertid[i];
-				let av=~~(id/bvertlen);
-				let bv=id%bvertlen;
-				for (let j=0;j<dim;j++) {
-					ap[j]+=w*avertarr[av+j];
-					bp[j]+=w*bvertarr[bv+j];
-				}
-			}
-			// Recalculate norm and magnitude based on contacts.
-			// let norm=bp.sub(ap);
-			// let mag=norm.mag();
-			// norm.imul(1/mag);
-			return [true,ap,bp];
-		}
-		// If we're rejecting.
-		return [false,null,null];
 	}
 
 }

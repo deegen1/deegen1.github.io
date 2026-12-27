@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 	<meta charset="utf-8">
-	<title>SVG Rasterizing from Scratch</title>
+	<title>Placing Pixels the Hard Way</title>
 	<link rel="stylesheet" href="../style/style.css" type="text/css">
 	<script src="../style/style.js"></script>
 	<script>function DEMO(f) {return import("./demo.js").then(f);}</script>
@@ -11,10 +11,12 @@
 <!--
 Placing Pixels the Hard Way
 
-Libraries and GPUs have made drawing shapes and images trivial, but what if we
-wanted to place every pixel ourselves without any help. I've spent several
-hundred hours on drawing.js at this point - from running performance tests on
-individual lines to redesigning everything - all for a 50kb file. This article
+New graphic: letter 'A' with lines bleeding off edge, like stride effect.
+
+Libraries and GPUs have made drawing things trivial, but what if we wanted to
+place every pixel ourselves without any help. I've spent several hundred hours
+on drawing.js at this point - from running performance tests on individual
+lines to redesigning everything - all for a 50kb file. This article
 is a summary of the things I've ran into.
 
 We'll use 2 things to draw: paths and images. Paths are used for shapes like

@@ -85,7 +85,7 @@ Collision
 /* npx eslint physics.js -c ../../../standards/eslint.js */
 
 
-import {Random,Vector,Matrix,List} from "./library.js";
+import {Random,Vector,Matrix,List} from "../library.js";
 
 
 //---------------------------------------------------------------------------------

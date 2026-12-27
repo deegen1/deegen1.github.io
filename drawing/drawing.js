@@ -187,24 +187,29 @@ Split object and world transforms.
 Articles
 	The Smallest Font Possible
 	Transforming an image (the hard way)
-	Linear Interpolation
+	Linear Interpolation. Plot accuracy relative to log(dx).
 
 Font
 	textrect() iter and callback.
+
+drawpath
+	Detect if only 1 or 2 points of a curve are added.
 
 trace
 	Fix tracing for narrow edges.
 	Clip based on area sign?
 	Clip based on both line lengths?
 	Shorten curve decomposition variable names.
+	Use recursive subdivider.
 
 drawimage()
 	Use lerp() or swap coordinates.
 	Check area overlap calculations with new unitareacalc().
 	Get rid of ceil?
-
-fillpath
-	Separate integer and floating point variables.
+	Simplify inner loops for srcy and srcx.
+	Calculate next, areacon, and areatmp like fillpath.
+	next = (pixel<<4)|side
+	after processing next, recalculate and take next=min(sides)
 
 
 */
@@ -1619,7 +1624,6 @@ export class Draw {
 				&&  (x4<imgw || x5<imgw || x6<imgw || x7<imgw)
 				&&  (x4>0 || x5>0 || x6>0 || x7>0) && u1-u0>1e-4) {
 					// Test if both control points are close to the line p4->p7.
-					// Clamp to ends and filter degenerates.
 					let dx=x7-x4,dy=y7-y4;
 					let lx=x5-x4,ly=y5-y4;
 					let d=dx*dx+dy*dy;
@@ -1632,7 +1636,8 @@ export class Draw {
 					u=u>0?(u<d?u/d:1):0;
 					lx-=dx*u;ly-=dy*u;
 					let b=lx*lx+ly*ly;
-					d=a>b?a:b;
+					// Continue subdividing.
+					d=(a>b || !(a===a))?a:b;
 					if (d>0.02) {
 						if (lrcnt<=lcnt) {
 							this.fillextend();

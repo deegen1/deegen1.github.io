@@ -50,7 +50,10 @@ Tree height <= 2.01 * log2(nodes+1)
 TODO
 
 
-Optimize Tree.iter(), prev(), next(), and release().
+Optimize
+	Tree.iter() and Tree.release(). Compare with zero.
+	Node.prev(), Node.next().
+	Set zero.left=zero.right=zero? Might simplify logic.
 
 clear vs release? remove vs release?
 
@@ -64,17 +67,6 @@ Balancing
 	Article: Easy, Near-Optimal Weight Balanced Trees
 	Try balancing by floor(log(weight)).
 	A new weight balanced binary search tree - Seonghun Cho
-
-Tree.release() {
-	for (let node of this.iter()) {
-		node.parent=null;
-		node.left=null;
-		node.right=null;
-		node.weight=0;
-	}
-	this.length=0;
-	this.root=this.zero;
-}
 
 Tree.release() {
 	let node=this.root,last=node;

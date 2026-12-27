@@ -1,7 +1,7 @@
 /*------------------------------------------------------------------------------
 
 
-random.js - v1.12
+random.js - v1.13
 
 Copyright 2024 Alec Dee - MIT license - SPDX: MIT
 2dee.net - akdee144@gmail.com
@@ -31,6 +31,8 @@ History
      hashu32() and getu32() now only use ADD and XOR.
 1.12
      Cleanup up variable declarations.
+1.13
+     Fixed seed type checking.
 
 
 --------------------------------------------------------------------------------
@@ -40,6 +42,7 @@ TODO
 Only use primitive operations in getnorm().
 	https://www.reddit.com/r/algorithms/comments/yyz59u/
 	Sum blocks of b bits and average.
+	u=[-1,1], x=ln(1-u*u)
 
 
 static hashu64(val) {
@@ -59,7 +62,7 @@ static hashu64(val) {
 
 
 //---------------------------------------------------------------------------------
-// Random - v1.12
+// Random - v1.13
 
 
 export class Random {
@@ -75,18 +78,22 @@ export class Random {
 		if (seed===undefined || seed===null) {
 			seed=performance.timeOrigin+performance.now();
 		}
-		if (seed.length===2) {
-			this.acc=seed[0];
-			this.inc=seed[1];
-		} else if (seed.acc!==undefined) {
-			this.acc=seed.acc;
-			this.inc=seed.inc;
+		let acc,inc;
+		if ((typeof seed)==="number") {
+			acc=Random.hashu32(seed/4294967296);
+			inc=Random.hashu32(seed^acc);
+		} else if (seed.length===2) {
+			acc=seed[0];
+			inc=seed[1];
 		} else {
-			this.acc=(seed/4294967296)>>>0;
-			this.inc=seed>>>0;
-			this.acc=this.getu32();
-			this.inc=(this.getu32()|1)>>>0;
+			acc=seed.acc;
+			inc=seed.inc;
 		}
+		if (acc===undefined || inc===undefined) {
+			throw `unable to process seed: ${seed}`;
+		}
+		this.acc=acc>>>0;
+		this.inc=(inc|1)>>>0;
 	}
 
 

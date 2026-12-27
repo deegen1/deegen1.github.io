@@ -22,7 +22,7 @@ TODO
 /* npx eslint demo.js -c ../../../standards/eslint.js */
 
 
-import {Env,Random,Transform,Input,Draw} from "./library.js";
+import {Env,Random,Transform,Input,Draw} from "../library.js";
 import {Phy} from "./physics.js";
 
 

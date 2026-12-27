@@ -76,6 +76,8 @@ History
 3.16
      Optimized Transform.rotatemat().
      det() now reuses a temp buffer. This is 2x as fast for a 3x3 matrix.
+3.17
+     Added Matrix neg, add, and sub.
 
 
 --------------------------------------------------------------------------------
@@ -86,13 +88,21 @@ Keep under 20kb, minus header.
 
 Vector
 	Remove comparisons.
+	Add cross product.
+	add precision for tostring
+	typeof x === 'number'
+	set([]) = empty
+	set(1) = 1...
+	set(NaN) = NaN...
+	set(null) = 0
+	set(false) = 0
+	set("") = 0
 
 Matrix
-	tostring()
+	tostring(precision)
 	row(i,v), col(i,v), get(x,y)
-	add, sub, neg.
-	When inverting, instead of using perm, set temp matrix and then copy at
-	end.
+	unwrap add, sub, neg
+	typeof x === 'number'
 
 Transform
 	lookat: https://math.stackexchange.com/questions/180418
@@ -143,8 +153,10 @@ det()
 			return e[0]*e[3]-e[1]*e[2];
 		} else {
 			return e[0]*(e[4]*e[8]-e[5]*e[7])+
-				  e[1]*(e[5]*e[6]-e[3]*e[8])+
-				  e[2]*(e[3]*e[7]-e[4]*e[6]);
+			       e[1]*(e[5]*e[6]-e[3]*e[8])+
+			       e[2]*(e[3]*e[7]-e[4]*e[6]);
+			//let e3=e[3],e4=e[4],e5=e[5],e6=e[6],e7=e[7],e8=e[8];
+			//return e[0]*(e4*e8-e5*e7)+e[1]*(e5*e6-e3*e8)+e[2]*(e3*e7-e4*e6);
 		}
 	}
 
@@ -265,8 +277,8 @@ export class Vector extends Array {
 	}
 
 
-	lt(u,v) {return u.cmp(v)<0;}
-	le(u,v) {return u.cmp(v)<=0;}
+	lt(v) {return this.cmp(v)<0;}
+	le(v) {return this.cmp(v)<=0;}
 
 
 	imin(v) {
@@ -537,18 +549,62 @@ export class Matrix extends Array {
 	}
 
 
+	copy() {return new Matrix(this);}
+
+
+	// ----------------------------------------
+	// Algebra
+
+
+	ineg() {
+		let elems=this.length;
+		let elem=this;
+		for (let i=0;i<elems;i++) {elem[i]=-elem[i];}
+		return this;
+	}
+
+
+	neg() {return (new Matrix(this)).ineg();}
+
+
+	iadd(b) {
+		let rows=this.rows,cols=this.cols;
+		if (rows!==b.rows || cols!==b.cols) {throw `mat-mat dimensions: (${rows},${cols}) != (${b.rows},${b.cols})`;}
+		let elems=this.length;
+		let aelem=this,belem=b;
+		for (let i=0;i<elems;i++) {aelem[i]+=belem[i];}
+		return this;
+	}
+
+
+	add(b) {return (new Matrix(this)).iadd(b);}
+
+
+	isub(b) {
+		let rows=this.rows,cols=this.cols;
+		if (rows!==b.rows || cols!==b.cols) {throw `mat-mat dimensions: (${rows},${cols}) != (${b.rows},${b.cols})`;}
+		let elems=this.length;
+		let aelem=this,belem=b;
+		for (let i=0;i<elems;i++) {aelem[i]-=belem[i];}
+		return this;
+	}
+
+
+	sub(b) {return (new Matrix(this)).isub(b);}
+
+
 	mul(b) {
 		let aelem=this;
-		let arows=this.rows,acols=this.cols;
-		let aelems=this.length,belems=b.length;
+		let aelems=this.length,arows=this.rows,acols=this.cols;
+		let belems=b.length,bcols=b.cols;
 		if (belems===undefined) {
 			// scalar
 			let m=new Matrix(arows,acols,false);
 			for (let i=0;i<aelems;i++) {m[i]=aelem[i]*b;}
 			return m;
-		} else if (!(b instanceof Matrix)) {
+		} else if (bcols===undefined) {
 			// vector
-			if (acols!==belems) {throw `mat*vec dimensions: ${acols}!=${belems}`;}
+			if (acols!==belems) {throw `mat*vec dimensions: ${acols} != ${belems}`;}
 			let v=new Vector(arows,false);
 			for (let r=0,i=0;r<arows;r++) {
 				let sum=0;
@@ -558,9 +614,9 @@ export class Matrix extends Array {
 			return v;
 		}
 		// matrix
-		let bcols=b.cols,melems=arows*bcols;belems--;
-		if (acols!==b.rows) {throw `A*B needs cols(A)=rows(B): ${acols}, ${b.rows}`;}
+		if (acols!==b.rows) {throw `A*B needs cols(A)=rows(B): ${acols} != ${b.rows}`;}
 		let m=new Matrix(arows,bcols,false);
+		let melems=arows*bcols;belems--;
 		let belem=b,melem=m;
 		let aidx=0,bidx=0;
 		for (let i=0;i<melems;i++) {
@@ -589,49 +645,6 @@ export class Matrix extends Array {
 		}
 		return this;
 	}
-
-
-	det() {
-		let dim=this.rows,cols=this.cols,elems=dim*dim;
-		if (dim!==cols) {return 0;}
-		// Copy the matrix. Use the upper triangular form to compute the determinant.
-		let elem=Matrix._tmp;
-		if (elem.length<elems) {Matrix._tmp=elem=new Array(elems);}
-		for (let i=0;i<elems;i++) {elem[i]=this[i];}
-		let det=1;
-		for (let i=0;i<dim;i++) {
-			// Find a column with an invertible element on row i.
-			let j=i+1,row=i*dim,stop=row+dim,swap=-1;
-			let max=0,inv=0;
-			for (let c=i;c<dim;c++) {
-				let x=elem[row+c],a=x<0?-x:x;
-				if (max<a) {
-					max=a;
-					inv=x;
-					swap=c;
-				}
-			}
-			det*=swap===i?inv:-inv;
-			// We couldn't find an element, so det=0.
-			if (swap<0) {break;}
-			// Normalize the row.
-			elem[row+swap]=elem[row+i];
-			for (let c=row+j;c<stop;c++) {elem[c]/=inv;}
-			// Row reduce the lower triangle.
-			for (let e=j*dim;e<elems;e+=dim) {
-				let mul=elem[e+swap];
-				elem[e+swap]=elem[e+i];
-				let dst=e+j,src=row+j;
-				while (src<stop) {
-					elem[dst++]-=elem[src++]*mul;
-				}
-			}
-		}
-		return det;
-	}
-
-
-	inv() {return (new Matrix(this)).invert();}
 
 
 	invert() {
@@ -685,6 +698,53 @@ export class Matrix extends Array {
 			}
 		}
 		return this;
+	}
+
+
+	inv() {return (new Matrix(this)).invert();}
+
+
+	// ----------------------------------------
+	// Geometry
+
+
+	det() {
+		let dim=this.rows,cols=this.cols,elems=dim*dim;
+		if (dim!==cols) {return 0;}
+		// Copy the matrix. Use the upper triangular form to compute the determinant.
+		let elem=Matrix._tmp;
+		if (elem.length<elems) {Matrix._tmp=elem=new Array(elems);}
+		for (let i=0;i<elems;i++) {elem[i]=this[i];}
+		let det=1;
+		for (let i=0;i<dim;i++) {
+			// Find a column with an invertible element on row i.
+			let j=i+1,row=i*dim,stop=row+dim,swap=-1;
+			let max=0,inv=0;
+			for (let c=i;c<dim;c++) {
+				let x=elem[row+c],a=x<0?-x:x;
+				if (max<a) {
+					max=a;
+					inv=x;
+					swap=c;
+				}
+			}
+			det*=swap===i?inv:-inv;
+			// We couldn't find an element, so det=0.
+			if (swap<0) {break;}
+			// Normalize the row.
+			elem[row+swap]=elem[row+i];
+			for (let c=row+j;c<stop;c++) {elem[c]/=inv;}
+			// Row reduce the lower triangle.
+			for (let e=j*dim;e<elems;e+=dim) {
+				let mul=elem[e+swap];
+				elem[e+swap]=elem[e+i];
+				let dst=e+j,src=row+j;
+				while (src<stop) {
+					elem[dst++]-=elem[src++]*mul;
+				}
+			}
+		}
+		return det;
 	}
 
 

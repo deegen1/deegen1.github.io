@@ -1,7 +1,7 @@
 /*------------------------------------------------------------------------------
 
 
-rappel.js - v1.05
+rappel.js - v1.06
 
 Copyright 2026 Alec Dee
 2dee.net - akdee144@gmail.com
@@ -23,8 +23,6 @@ TODO
 
 
 Keep under 30kb, minus header.
-
-rebalance music
 
 
 */
@@ -94,12 +92,12 @@ export class Game {
 		this.snddist2=30*30;
 		// Create a high-tempo, dark, ambient background song.
 		function eztri(freq) {
-			return (new Audio.SFX(`#tri: TRI F ${freq} H 1 #out: ENV A 0.005 R 0.995 I #tri`)).tosound();
+			return Audio.SFX(`#tri: TRI F ${freq} H 1 #out: ENV A 0.005 R 0.995 I #tri`);
 		}
 		let bgsnd=new Audio.Sound();
 		let notelib=[
-			[0x5555,Audio.SFX.defsnd("hihat",0.6)],
-			[0xaaaa,Audio.SFX.defsnd("kick",0.7)],
+			[0x5555,Audio.sfxload("hihat",0.6)],
+			[0xaaaa,Audio.sfxload("kick",0.7)],
 			[0x000f,eztri(65.406)],// C2
 			[0xf0f0,eztri(73.416)],// D2
 			[0x0f00,eztri(82.407)] // E2
@@ -115,26 +113,26 @@ export class Game {
 		this.bgsnd=bgsnd;
 		this.bgsndinst=this.bgsnd.play(0.35);
 		// Create sound effects.
-		this.spinsnd=(new Audio.SFX(`
+		this.spinsnd=Audio.SFX(`
 			#spin: ENV A ${1/this.chargerate} S 100
 			#freq: #spin 3 * 1 +
 			#osc : SIN F #freq P 0.5 H 1 L 0
 			#comb: 1 2 #osc * 2 ^ 1 + /
-			#noi : NOISE H 0.5
+			#noi : NOI H 0.5
 			#bpf : BPF F #spin 400 * 200 + B 0.4 I #noi #comb *
 			#out : ENV A 0.001 S 9.799 R 0.1 I #bpf
-		`)).tosound();
+		`,10);
 		this.spinsnd.setloop(1/this.chargerate+0.1);
 		this.spininst=null;
-		this.windsnd=(new Audio.SFX(`
-			#noi: NOISE H 0.8
+		this.windsnd=Audio.SFX(`
+			#noi: NOI H 0.8
 			#out: LPF F 800 I #noi
-		`)).tosound(5);
+		`,5);
 		this.windsnd.setloop(0);
 		this.windinst=null;
 		this.windvol=0;
-		this.rainsnd=(new Audio.SFX(`
-			#noi: NOISE
+		this.rainsnd=Audio.SFX(`
+			#noi: NOI
 			#bp1: BPF F 150 B 2 I #noi
 			#lp1: LPF F 500 I #bp1
 			#saw: SAW F #lp1 80 * 40 +
@@ -142,25 +140,25 @@ export class Game {
 			#mer: #lp1 #lp1 * 10 * #cs1 *
 			#bp2: BPF F 500 I #mer 0.2 < -0.2 >
 			#out: ENV A 0 S 0 R 2 I #bp2 1 *
-		`)).tosound();
-		this.leafsnd=(new Audio.SFX(`
+		`);
+		this.leafsnd=Audio.SFX(`
 			#wind1: SIN 0.25 H 1 L 0.5
 			#wind2: #wind1 -0.4 * 0.7 +
-			#noi: NOISE
+			#noi: NOI
 			#hpf: HPF F 200 I #wind2 #noi > #wind2 - #wind2 *
 			#lpf: LPF F 4000 I #hpf
 			#out: ENV A 0.001 S 1 R 2.5 I #lpf #wind1 * .25 *
-		`)).tosound();
-		this.hooksnd=(new Audio.SFX(`
-			#sig: NOISE
+		`);
+		this.hooksnd=Audio.SFX(`
+			#sig: NOI
 			#clk: SAW F #sig 1131 *
 			#fil: BPF F 3000 B 2 I #clk #del - -1.6 > 1.6 <
 			#del: DEL T 0.001 I #fil
 			#out: ENV A 0.01 S 0 R 0.19 I #fil 0.15 *
-		`)).tosound();
-		this.normsnd=Audio.SFX.defsnd("kick");
-		this.bodysnd=Audio.SFX.defsnd("thud",8,100,0.2);
-		this.charsnd=Audio.SFX.defsnd("bell",0.05,313,5);
+		`);
+		this.normsnd=Audio.sfxload("kick");
+		this.bodysnd=Audio.sfxload("thud",8,100,0.2);
+		this.charsnd=Audio.sfxload("bell",0.05,313,5);
 	}
 
 
