@@ -1,7 +1,7 @@
 /*------------------------------------------------------------------------------
 
 
-icindex.js - v1.08
+icindex.js - v1.09
 
 Copyright 2026 Alec Dee - MIT license - SPDX: MIT
 2dee.net - akdee144@gmail.com
@@ -85,6 +85,8 @@ History
      Updated ICP to 1.2.
 1.08
      Added ability exclusions and updated the stat table.
+1.09
+     Updated ability exclusions for ICP 1.3.
 
 
 --------------------------------------------------------------------------------
@@ -199,7 +201,7 @@ function ParseTar(data,callback) {
 	// Read .tar data and return a list of files.
 	// https://www.gnu.org/software/tar/manual/html_node/Standard.html
 	function readstring(i,len) {
-		let s="",c=0,stop=i+len;
+		let s="",c,stop=i+len;
 		while (i<stop && (c=data[i])) {s+=String.fromCharCode(c);i++;}
 		return s;
 	}
@@ -367,6 +369,23 @@ class Stock {
 	static SNAKE    =3;
 	static INSECT   =4;
 	static FISH     =5;
+	static IGNORE=[
+		"speed_mid","exp_speed_mid",
+		"melee_shortdesc","melee_longdesc","melee_name",
+		"melee_rate", // animation speed
+		"melee_number", // animation type?
+		"range_shortdesc","range_longdesc","range_name","range_min","exp_range_min",
+		"range_rate","exp_range_rate", // animation speed
+		"range_number", // animation type?
+		"vocal_type","Hide_type","actbeselect",
+		"selection_sloppyness","boneblobshadow","simvis_occludee","singleselectonly",
+		"foot_type","isvisible","fadeAndDeleteWhenDead","stayInPathfindingAfterDead",
+		"min_triangle_count","simterrain","simcollides","simfogged","combinervisible",
+		"minimap_enable","minimap_teamcolour","ghost_enable","tag_desc","lefthalf_name",
+		"righthalf_name","disable_cheap_skinning","tailflashdisplay","bobcost","tiny",
+		"fml","imaginary_hovering","is_lioness","poison_touch_back_legs",
+		"deflection_armour_head","can_SRF_BackLegs","front_foot_type"
+	];
 
 
 	constructor(str,name,mod) {
@@ -379,6 +398,7 @@ class Stock {
 		str=str.replace(/--[^\n]*/g,"");
 		str=str.replace(/[ \r\t]/g,"");
 		// Parse ["attr"] = {x,y}
+		let ignore=Stock.IGNORE;
 		let lines=str.split("\n");
 		for (let line of lines) {
 			// Extract name, id, and value.
@@ -391,6 +411,7 @@ class Stock {
 			// Sanity check attribute values.
 			let san=attr.replace(/-/g,"_");
 			let error="";
+			if (ignore.includes(san)) {continue;}
 			if (isNaN(id) || id<0 || id>8) {error="Limb ID";}
 			if (isNaN(val) || val<=-Infinity || val>=Infinity) {error="Invalid value";}
 			if (san.match(/(_front|front_)/) && id!==2) {error="Front ID";}
@@ -416,23 +437,6 @@ class Stock {
 				id=parseInt(match[2]);
 			}
 			san=san.replace(/\d/g,"");
-			let ignore=[
-				"speed_mid","exp_speed_mid",
-				"melee_shortdesc","melee_longdesc","melee_name",
-				"melee_rate", // animation speed
-				"melee_number", // animation type?
-				"range_shortdesc","range_longdesc","range_name","range_min","exp_range_min",
-				"range_rate","exp_range_rate", // animation speed
-				"range_number", // animation type?
-				"vocal_type","Hide_type","actbeselect",
-				"selection_sloppyness","boneblobshadow","simvis_occludee","singleselectonly",
-				"foot_type","isvisible","fadeAndDeleteWhenDead","stayInPathfindingAfterDead",
-				"min_triangle_count","simterrain","simcollides","simfogged","combinervisible",
-				"minimap_enable","minimap_teamcolour","ghost_enable","tag_desc","lefthalf_name",
-				"righthalf_name","disable_cheap_skinning","tailflashdisplay","bobcost","tiny",
-				"fml","imaginary_hovering","is_lioness",
-				"deflection_armour_head"
-			];
 			let limb=limbarr[id];
 			if (!limb) {
 				limb=new Limb(id,this);
@@ -696,6 +700,8 @@ class Creature {
 		for (let r of this.rangearr) {damage=Math.max(damage,r.damage);}
 		if (damage<=0) {damage=this.melee_damage;}
 		return this.ehp*damage/(this.coal+this.electricity);
+		// glass cannon rating
+		//return damage/(this.coal+this.electricity);
 	}
 
 
@@ -1170,7 +1176,7 @@ class UI {
 		let active=[];
 		for (let f of this.filters) {
 			if (!f.row) {continue;}
-			let prob=1;
+			let prob;
 			if (f.type==="range") {
 				// Extract user values and estimate how much we're filtering results.
 				let min=parseFloat(f.minelem.value);

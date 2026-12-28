@@ -1,6 +1,6 @@
 """
 
-NTrace.py - v1.29
+NTrace.py - v1.30
 
 Copyright 2020 Alec Dee - MIT license - SPDX: MIT
 2dee.net - akdee144@gmail.com
@@ -599,10 +599,16 @@ class MeshFace(object):
 				d=arr[r]*arr[c]
 				a.elem[r*dim+c]=d
 				a.elem[c*dim+r]=d
+		self.bary=[Vector(dim+1) for i in range(dim)]
 		try:
-			self.bary=(a.inv()*Vector(arr,False)).elem
+			#self.bary=(a.inv()*Vector(arr,False)).elem
+			inv=a.inv()
+			for i in range(dim):
+				v=self.bary[i]
+				for j in range(dim):
+					v+=inv.elem[i*dim+j]*arr[j]
 		except ZeroDivisionError:
-			self.bary=[Vector(dim+1) for i in range(dim)]
+			pass
 
 
 	def intersect(self,ray):

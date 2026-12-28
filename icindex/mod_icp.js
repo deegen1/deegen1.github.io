@@ -3,7 +3,7 @@
 
 JS translation of lua files.
 
-IC Paradise v1.2
+IC Paradise v1.3
 
 
 --------------------------------------------------------------------------------
@@ -62,7 +62,7 @@ Add _ to attrcombiner-only variables. Ex: c.power -> c._power.
 // Globals
 
 
-export const Name="IC Paradise (1.2)";
+export const Name="IC Paradise (1.3)";
 
 export const Description="Fork of Tellurian, <a href='https://discord.gg/HFyZRFqgZw'>ICP Discord</a>, <a href='https://www.youtube.com/@ImpossibleCreaturesParadise'>ICP Youtube</a>";
 
@@ -126,6 +126,7 @@ export const StockFiles=[
 	["giant_pacific_octopus.lua","Giant Pacific Octopus"],
 	["giant_squid.lua","Giant Squid"],
 	["giraffe.lua","Giraffe"],
+	["goblin_shark.lua","Goblin Shark"],
 	["gorilla.lua","Gorilla"],
 	["great_white_shark.lua","Great White Shark"],
 	["grizzly_bear.lua","Grizzly Bear"],
@@ -146,12 +147,14 @@ export const StockFiles=[
 	["komodo_dragon.lua","Komodo Dragon"],
 	["lammergeier.lua","Lammergeier"],
 	["lemming.lua","Lemming"],
+	["leopard_seal.lua","Leopard Seal"],
 	["lion.lua","Lion"],
 	["lioness.lua","Lioness"],
 	["liopleurodon.lua","Liopleurodon"],
 	["lobster.lua","Lobster"],
 	["lufengosaurus.lua","Lufengosaurus"],
 	["mantis_shrimp.lua","Mantis Shrimp"],
+	["microraptor.lua","Microraptor"],
 	["mole_rat.lua","Naked Mole Rat"],
 	["moose.lua","Moose"],
 	["mountain_lion.lua","Mountain Lion"],
@@ -163,8 +166,10 @@ export const StockFiles=[
 	["panoplosaurus.lua","Panoplosaurus"],
 	["panther.lua","Panther"],
 	["parasaurolophus.lua","Parasaurolophus"],
+	["penguin.lua","Penguin"],
 	["piranha.lua","Piranha"],
 	["pistol_shrimp.lua","Pistol Shrimp"],
+	["platypus.lua","Platypus"],
 	["plesiosaurus.lua","Plesiosaurus"],
 	["poison_frog.lua","Poison Frog"],
 	["polar_bear.lua","Polar Bear"],
@@ -186,7 +191,7 @@ export const StockFiles=[
 	["skunk.lua","Skunk"],
 	["snail.lua","Snail"],
 	["snapping_turtle.lua","Snapping Turtle"],
-	// snow_leopard.lua
+	// ["snow_leopard.lua","Snow Leopard"],
 	["snowy_owl.lua","Snowy Owl"],
 	["sperm_whale.lua","Sperm Whale"],
 	["spider_wasp.lua","Wasp"],
@@ -221,6 +226,7 @@ export const StockFiles=[
 	["woolly_mammoth.lua","Woolly Mammoth"],
 	["zebra.lua","Zebra"]
 ];
+
 
 // Limb selection can deviate from the stock type and isn't defined in the lua
 // files.
@@ -373,7 +379,7 @@ export function AttrCombiner(creature) {
 	let ranged_coal_cost_mult       = 1.27;
 	// edit flag orginal : 1.5
 	let direct_range_elec_mult      = 2.0;
-	let sonic_elec_mult             = 1.3;
+	let sonic_elec_mult             = 1.4;
 	let flying_artillery_elec_mult  = 1.5;
 	let range_pack_hunter_mult      = 1.39;
 	let artillery_targets_hit       = 1;
@@ -802,59 +808,59 @@ export function AttrCombiner(creature) {
 	// found; this will carry the ability's calculated cost for later.
 	let AbilityRefPoints = [PAD,
 		// [ability_type,ability_id,minimum_level,x_domain,y_domain,x0y0,x1y0,y1x0,x1y1]
-		[PAD, ABT_Ability, "flash",                  1, rank_domain      , null_domain         ,  15,  55,  15,  55],
-		[PAD, ABT_Ability, "headflashdisplay",       1, rank_domain      , null_domain         ,  15,  55,  15,  55],
-		[PAD, ABT_Ability, "stink_attack",           1, rank_domain      , null_domain         ,   0,  50,   0,  50],
-		[PAD, ABT_Ability, "assassinate",            1, rank_domain      , null_domain         , -10,  90, -10,  90],
-		[PAD, ABT_Ability, "can_SRF",                2, rank_domain      , null_domain         ,  20,  45,  20,  45],
-		[PAD, ABT_Ability, "AutoDefense",            1, rank_domain      , null_domain         ,   0,  20,   0,  20],
-		[PAD, ABT_Ability, "plague_attack",          1, rank_domain      , null_domain         ,   5,  80,   5,  80],
-		[PAD, ABT_Ability, "sonar_pulse",            1, rank_domain      , null_domain         ,  10,  35,  10,  35],
-		[PAD, ABT_Ability, "quill_burst",            2, rank_domain      , null_domain         ,  10,  35,  10,  35],
-		[PAD, ABT_Ability, "electric_burst",         1, rank_domain      , null_domain         ,  10,  35,  10,  35],
-		[PAD, ABT_Ability, "web_throw",              3, rank_domain      , null_domain         ,  20,  90,  20,  90],
-		[PAD, ABT_Ability, "web_throw_front",        3, rank_domain      , null_domain         ,  20,  90,  20,  90],
-		[PAD, ABT_Ability, "poison_touch",           3, rank_domain      , null_domain         , -20,  70, -20,  70],
-		[PAD, ABT_Ability, "poplow",                 1, null_domain      , null_domain         ,   0,   0,   0,   0],  // special
-		[PAD, ABT_Ability, "poplowtorso",            1, null_domain      , null_domain         ,   0,   0,   0,   0],  // special
-		[PAD, ABT_Ability, "is_swimmer",             2, null_domain      , null_domain         ,   0,   0,   0,   0],  // special
-		[PAD, ABT_Ability, "keen_sense",             1, null_domain      , null_domain         ,  10,   0,   0,   0],
-		[PAD, ABT_Ability, "infestation",            2, mobility_domain  , cost_ehp_domain     ,  10,  25,  20,27.5],
-		[PAD, ABT_Ability, "end_bonus",              1, null_domain      , null_domain         ,   5,   0,   0,   0],
-		[PAD, ABT_Ability, "loner",                  3, power_domain     , null_domain         , 100, 650, 100, 650],
-		[PAD, ABT_Ability, "overpopulation",         1, power_domain     , null_domain         ,   0, 150,   0,  90],
-		[PAD, ABT_Ability, "soiled_land",            3, mobility_domain  , rank_domain         ,  30,  90,  50, 110],
-		[PAD, ABT_Ability, "is_immune",              1, power_domain     , defense_domain      ,   1,  85,  50, 100],
-		[PAD, ABT_Ability, "deflection_armour",      2, cost_ehp_domain  , rank_domain         ,  10, 200,  20, 200],
-		[PAD, ABT_Ability, "herding",                1, herd_boost_domain, eff_mixed_dps_domain,   0, 180,  70, 275],
-		[PAD, ABT_Ability, "pack_hunter",            1, cost_ehp_domain  , eff_mixed_dps_domain,   0,  80, 130, 250],
-		[PAD, ABT_Ability, "is_stealthy",            1, cost_ehp_domain  , eff_mixed_dps_domain,   0,  70, 180, 100],
-		[PAD, ABT_Ability, "can_dig",                1, cost_ehp_domain  , eff_mixed_dps_domain,   0,  60, 150, 210],
-		[PAD, ABT_Ability, "regeneration",           1, cost_ehp_domain  , eff_mixed_dps_domain,   5,  60,  90, 130],
-		[PAD, ABT_Ability, "frenzy_attack",          1, cost_ehp_domain  , eff_mixed_dps_domain,   0,  60, 100, 150],
-		[PAD, ABT_Ability, "is_flyer",               1, null_domain      , null_domain         ,   0,   0,   0,   0],
-		[PAD, ABT_Ability, "ranged_piercing",        1, cost_ehp_domain  , range_dps_domain    ,   5, 180, 180, 250],
-		[PAD, ABT_Ability, "leap_attack",            2, cost_ehp_domain  , eff_melee_dps_domain,  15,  20,  50,  50],
-		[PAD, ABT_Ability, "charge_attack",          2, cost_ehp_domain  , eff_melee_dps_domain,  10,  40,  65,  60],
-		[PAD, ABT_Ability, "flyer_direct_range",     1, cost_ehp_domain  , range_dps_domain    ,   0,  95,  80, 250],
-		[PAD, ABT_Ability, "non_flyer_direct_range", 1, null_domain      , null_domain         ,   0,   0,   0,   0],  // special case, but it really shouldn't be... TODO: fix this
-		[PAD, ABT_Ability, "has_artillery",          1, dist_dam_domain  , distance_domain     ,   0,  20,  75, 225],
-		[PAD, ABT_Ability, "overpopulation",         1, rank_domain      , null_domain         ,  10,  50,   1,  50],
-		[PAD, ABT_Ability, "hardened_head",          1, null_domain      , null_domain         ,  10,   0,   0,  10],
-		[PAD, ABT_Ability, "hardened_front",         1, null_domain      , null_domain         ,  10,   0,   0,  10],
-		[PAD, ABT_Ability, "hardened_torso",         1, null_domain      , null_domain         ,  10,   0,   0,  10],
-		[PAD, ABT_Ability, "hardened_back",          1, null_domain      , null_domain         ,  10,   0,   0,  10],
-		[PAD, ABT_Ability, "hardened_tail",          1, null_domain      , null_domain         ,  10,   0,   0,  10],
-		[PAD, ABT_Ability, "shell",                  1, null_domain      , null_domain         ,  40,   0,   0,  40],
+		[PAD,ABT_Ability,"flash",1,rank_domain,null_domain,15,55,15,55],
+		[PAD,ABT_Ability,"headflashdisplay",1,rank_domain,null_domain,15,55,15,55],
+		[PAD,ABT_Ability,"stink_attack",1,rank_domain,null_domain,0,30,0,30],
+		[PAD,ABT_Ability,"assassinate",1,rank_domain,null_domain,0,50,0,50],
+		[PAD,ABT_Ability,"can_SRF",2,rank_domain,null_domain,20,45,20,45],
+		[PAD,ABT_Ability,"AutoDefense",1,rank_domain,null_domain,0,20,0,20],
+		[PAD,ABT_Ability,"plague_attack",1,rank_domain,null_domain,5,80,5,80],
+		[PAD,ABT_Ability,"sonar_pulse",1,rank_domain,null_domain,10,35,10,40],
+		[PAD,ABT_Ability,"quill_burst",2,rank_domain,null_domain,10,35,10,35],
+		[PAD,ABT_Ability,"electric_burst",1,rank_domain,null_domain,10,35,10,35],
+		[PAD,ABT_Ability,"web_throw",3,rank_domain,null_domain,10,45,10,45],
+		[PAD,ABT_Ability,"web_throw_front",3,rank_domain,null_domain,20,90,20,90],
+		[PAD,ABT_Ability,"poison_touch",3,rank_domain,null_domain,-20,70,-20,70],
+		[PAD,ABT_Ability,"poplow",1,null_domain,null_domain,0,0,0,0], // special
+		[PAD,ABT_Ability,"poplowtorso",1,null_domain,null_domain,0,0,0,0], // special
+		[PAD,ABT_Ability,"is_swimmer",2,null_domain,null_domain,0,0,0,0], // special
+		[PAD,ABT_Ability,"keen_sense",1,null_domain,null_domain,10,0,0,0],
+		[PAD,ABT_Ability,"infestation",2,mobility_domain,cost_ehp_domain,10,12,11,12],
+		[PAD,ABT_Ability,"end_bonus",1,null_domain,null_domain,5,0,0,0],
+		[PAD,ABT_Ability,"loner",3,power_domain,null_domain,100,650,100,650],
+		[PAD,ABT_Ability,"overpopulation",1,power_domain,null_domain,0,150,-5,50],
+		[PAD,ABT_Ability,"soiled_land",3,mobility_domain,power_domain,80,40,10,10],
+		[PAD,ABT_Ability,"is_immune",1,power_domain,defense_domain,1,85,50,100],
+		[PAD,ABT_Ability,"deflection_armour",2,cost_ehp_domain,rank_domain,10,200,20,200],
+		[PAD,ABT_Ability,"herding",1,herd_boost_domain,eff_mixed_dps_domain,0,180,70,275],
+		[PAD,ABT_Ability,"pack_hunter",1,cost_ehp_domain,eff_mixed_dps_domain,0,80,130,250],
+		[PAD,ABT_Ability,"is_stealthy",1,cost_ehp_domain,eff_mixed_dps_domain,0,70,180,100],
+		[PAD,ABT_Ability,"can_dig",1,cost_ehp_domain,eff_mixed_dps_domain,0,60,150,210],
+		[PAD,ABT_Ability,"regeneration",1,cost_ehp_domain,eff_mixed_dps_domain,5,60,90,130],
+		[PAD,ABT_Ability,"frenzy_attack",1,cost_ehp_domain,eff_mixed_dps_domain,0,60,100,150],
+		[PAD,ABT_Ability,"is_flyer",1,null_domain,null_domain,0,0,0,0],
+		[PAD,ABT_Ability,"ranged_piercing",1,cost_ehp_domain,range_dps_domain,5,180,180,250],
+		[PAD,ABT_Ability,"leap_attack",2,cost_ehp_domain,eff_melee_dps_domain,15,20,50,50],
+		[PAD,ABT_Ability,"charge_attack",2,cost_ehp_domain,eff_melee_dps_domain,10,40,65,60],
+		[PAD,ABT_Ability,"flyer_direct_range",1,cost_ehp_domain,range_dps_domain,0,95,80,250],
+		[PAD,ABT_Ability,"non_flyer_direct_range",1,null_domain,null_domain,0,0,0,0], // special case, but it really shouldn't be... TODO: fix this
+		[PAD,ABT_Ability,"has_artillery",1,dist_dam_domain,distance_domain,0,20,75,225],
+		[PAD,ABT_Ability,"overpopulation",1,rank_domain,null_domain,10,50,1,50],
+		[PAD,ABT_Ability,"hardened_head",1,null_domain,null_domain,10,0,0,10],
+		[PAD,ABT_Ability,"hardened_front",1,null_domain,null_domain,10,0,0,10],
+		[PAD,ABT_Ability,"hardened_torso",1,null_domain,null_domain,10,0,0,10],
+		[PAD,ABT_Ability,"hardened_back",1,null_domain,null_domain,10,0,0,10],
+		[PAD,ABT_Ability,"hardened_tail",1,null_domain,null_domain,10,0,0,10],
+		[PAD,ABT_Ability,"shell",1,null_domain,null_domain,40,0,0,40],
 
-		[PAD, ABT_Range  , DT_Electric,              2, null_domain      , null_domain         ,   0,   0,   0,   0],  // special
-		[PAD, ABT_Range  , DT_Sonic,                 2, null_domain      , null_domain         ,   0,   0,   0,   0],  // special
-		[PAD, ABT_Range  , DT_Poison,                3, rank_domain      , null_domain         , -20,  40, -20,  40],  // Costforchemicalartillery(whichhasthemeleepoisondamagetype).
+		[PAD,ABT_Range,DT_Electric,2,null_domain,null_domain,0,0,0,0], // special
+		[PAD,ABT_Range,DT_Sonic,2,null_domain,null_domain,0,0,0,0], // special
+		[PAD,ABT_Range,DT_Poison,3,rank_domain,null_domain,-20,40,-20,40], // Cost for chemical artillery (which has the melee poison damage type).
 
-		[PAD, ABT_Melee  , DT_Poison,                3, rank_domain      , null_domain         , -20,  80, -20,  70],
-		[PAD, ABT_Melee  , DT_HornNegateFull,        2, rank_domain      , null_domain         ,  10,  50,  10,  50],
-		[PAD, ABT_Melee  , DT_BarrierDestroy,        1, ehp_domain       , melee_dps_domain    ,   0,   5,  10,  15],
-		[PAD, ABT_Melee  , DT_HornNegateArmour,      1, cost_ehp_domain  , eff_melee_dps_domain, -15, 200, 220, 250]
+		[PAD,ABT_Melee,DT_Poison,3,rank_domain,null_domain,-20,80,-20,70],
+		[PAD,ABT_Melee,DT_HornNegateFull,2,rank_domain,null_domain,10,50,10,50],
+		[PAD,ABT_Melee,DT_BarrierDestroy,1,ehp_domain,melee_dps_domain,0,5,10,15],
+		[PAD,ABT_Melee,DT_HornNegateArmour,1,cost_ehp_domain,eff_melee_dps_domain,-15,200,220,250]
 	];
 
 	// The variables below describe what each column of the AbilityRefPoints table
