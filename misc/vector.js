@@ -1,7 +1,7 @@
 /*------------------------------------------------------------------------------
 
 
-vector.js - v3.16
+vector.js - v3.18
 
 Copyright 2024 Alec Dee - MIT license - SPDX: MIT
 2dee.net - akdee144@gmail.com
@@ -78,6 +78,10 @@ History
      det() now reuses a temp buffer. This is 2x as fast for a 3x3 matrix.
 3.17
      Added Matrix neg, add, and sub.
+3.18
+     Refined types allowed for set().
+     Added Matrix.tostring() and added precision to Vector.tostring().
+     Unrolled Transform.apply() for vectors.
 
 
 --------------------------------------------------------------------------------
@@ -86,127 +90,28 @@ TODO
 
 Keep under 20kb, minus header.
 
-Vector
-	Remove comparisons.
-	Add cross product.
-	add precision for tostring
-	typeof x === 'number'
-	set([]) = empty
-	set(1) = 1...
-	set(NaN) = NaN...
-	set(null) = 0
-	set(false) = 0
-	set("") = 0
-
-Matrix
-	tostring(precision)
-	row(i,v), col(i,v), get(x,y)
-	unwrap add, sub, neg
-	typeof x === 'number'
-
-Transform
-	lookat: https://math.stackexchange.com/questions/180418
-
 Test suite.
 Article on random angle generation.
 
-mul()
-	if (acols===arows && acols===bcols) {
-		let a=this;
-		if (acols===2) {
-			let a0=a[0],a1=a[1],a2=a[2],a3=a[3];
-			let b0=b[0],b1=b[1],b2=b[2],b3=b[3];
-			m[0]=a0*b0+a1*b2;
-			m[1]=a0*b1+a1*b3;
-			m[2]=a2*b0+a3*b2;
-			m[3]=a2*b1+a3*b3;
-			return m;
-		} else if (acols===3) {
-			let a0=a[0],a1=a[1],a2=a[2];
-			let a3=a[3],a4=a[4],a5=a[5];
-			let a6=a[6],a7=a[7],a8=a[8];
-			let b0=b[0],b1=b[1],b2=b[2];
-			let b3=b[3],b4=b[4],b5=b[5];
-			let b6=b[6],b7=b[7],b8=b[8];
-			m[0]=a0*b0+a1*b3+a2*b6;
-			m[1]=a0*b1+a1*b4+a2*b7;
-			m[2]=a0*b2+a1*b5+a2*b8;
-			m[3]=a3*b0+a4*b3+a5*b6;
-			m[4]=a3*b1+a4*b4+a5*b7;
-			m[5]=a3*b2+a4*b5+a5*b8;
-			m[6]=a6*b0+a7*b3+a8*b6;
-			m[7]=a6*b1+a7*b4+a8*b7;
-			m[8]=a6*b2+a7*b5+a8*b8;
-			return m;
+static cross(vecs) {
+	let dim=vecs.length+1;
+	let ret=new Vector(dim);
+	if (dim<2) {return ret;}
+	let m=new Matrix(dim-1,dim-1);
+	let elem=m.elem;
+	for (let i=0;i<dim;i++) {
+		let k=0;
+		for (let v of vecs) {
+			for (let c=0;c<dim;d++) {
+				if (c===i) {continue;}
+				elem[k++]=v[c];
+			}
 		}
+		let x=m.det();
+		ret[i]=(i&1)?-x:x;
 	}
-
-det()
-	// Unroll small matrices. This is 10x faster.
-	if (dim<4) {
-		let e=this;
-		if (dim===0) {
-			return 1;
-		} else if (dim===1) {
-			return e[0];
-		} else if (dim===2) {
-			return e[0]*e[3]-e[1]*e[2];
-		} else {
-			return e[0]*(e[4]*e[8]-e[5]*e[7])+
-			       e[1]*(e[5]*e[6]-e[3]*e[8])+
-			       e[2]*(e[3]*e[7]-e[4]*e[6]);
-			//let e3=e[3],e4=e[4],e5=e[5],e6=e[6],e7=e[7],e8=e[8];
-			//return e[0]*(e4*e8-e5*e7)+e[1]*(e5*e6-e3*e8)+e[2]*(e3*e7-e4*e6);
-		}
-	}
-
-inv()
-	// Unroll small matrices. This is 20% to 50% faster.
-	let dim=this.rows;
-	if (dim<4 && dim===this.cols) {
-		let m=new Matrix(dim,dim,false),u=this;
-		let det=0;
-		if (dim===0) {
-			det=1;
-		} else if (dim===1) {
-			det=u[0];
-			m[0]=1/det;
-		} else if (dim===2) {
-			let a=u[0],b=u[1],c=u[2],d=u[3];
-			det=a*d-b*c;
-			m[0]= d/det;m[1]=-b/det;
-			m[2]=-c/det;m[3]= a/det;
-		} else {
-			let a=u[0],b=u[1],c=u[2];
-			let d=u[3],e=u[4],f=u[5];
-			let g=u[6],h=u[7],i=u[8];
-			let m0=e*i-f*h,m1=c*h-b*i,m2=b*f-c*e;
-			let m3=f*g-d*i,m4=a*i-c*g,m5=c*d-a*f;
-			let m6=d*h-e*g,m7=b*g-a*h,m8=a*e-b*d;
-			det=a*m0+b*m3+c*m6;
-			m[0]=m0/det;m[1]=m1/det;m[2]=m2/det;
-			m[3]=m3/det;m[4]=m4/det;m[5]=m5/det;
-			m[6]=m6/det;m[7]=m7/det;m[8]=m8/det;
-		}
-		if (!(det<-1e-10 || det>1e-10)) {
-			throw `Unable to find an invertible element.`;
-		}
-		return m;
-	}
-
-apply()
-	// This is called a lot, so unroll mat*point+vec.
-	let dim=point.length;
-	if (dim!==undefined) {
-		if (dim!==avec.length) {throw `mat*vec dimensions: ${dim}!=${avec.length}`;}
-		let v=new Vector(dim,false);
-		for (let r=0,i=0;r<dim;r++) {
-			let sum=0;
-			for (let c=0;c<dim;c++) {sum+=amat[i++]*point[c];}
-			v[r]=sum+avec[r];
-		}
-		return v;
-	}
+	return ret;
+}
 
 
 */
@@ -217,7 +122,7 @@ import {Random} from "./library.js";
 
 
 //---------------------------------------------------------------------------------
-// Vector - v3.16
+// Vector - v3.18
 
 
 export class Vector extends Array {
@@ -232,16 +137,16 @@ export class Vector extends Array {
 	}
 
 
-	tostring() {return "["+this.join(", ")+"]";}
-	toString() {return this.tostring();}
+	tostring(prec=3) {return "["+this.map(x=>x.toFixed(prec)).join(", ")+"]";}
+	toString(prec) {return this.tostring(prec);}
 
 
 	set(v=0) {
 		let len=this.length,vlen=v.length;
-		if (vlen!==undefined) {
+		if ((typeof v)==="object" && vlen!==undefined) {
 			if (len!==vlen) {this.length=vlen;}
 			for (let i=0;i<vlen;i++) {this[i]=v[i];}
-		} else if (!isNaN(v)) {
+		} else if ((typeof v)==="number") {
 			for (let i=0;i<len;i++) {this[i]=v;}
 		} else {
 			throw `Unrecognized vector type: ${typeof v}`;
@@ -251,86 +156,6 @@ export class Vector extends Array {
 
 
 	copy() {return new Vector(this);}
-
-
-	// ----------------------------------------
-	// Comparison
-
-
-	cmp(v) {
-		// return -1, 0, 1
-		let ulen=this.length,vlen=v.length;
-		let u=this;
-		if (vlen!==undefined) {
-			if (ulen!==vlen) {throw `Incompatible lengths ${ulen}!=${vlen}`;}
-			for (let i=0;i<ulen;i++) {
-				let x=u[i],y=v[i];
-				if (x!==y) {return x<y?-1:1;}
-			}
-		} else {
-			for (let i=0;i<ulen;i++) {
-				let x=u[i];
-				if (x!==v) {return x<v?-1:1;}
-			}
-		}
-		return 0;
-	}
-
-
-	lt(v) {return this.cmp(v)<0;}
-	le(v) {return this.cmp(v)<=0;}
-
-
-	imin(v) {
-		let ulen=this.length,vlen=v.length;
-		let u=this;
-		if (vlen!==undefined) {
-			if (ulen!==vlen) {throw `Incompatible lengths ${ulen}!=${vlen}`;}
-			for (let i=0;i<ulen;i++) {let x=u[i],y=v[i];u[i]=x<y?x:y;}
-		} else {
-			for (let i=0;i<ulen;i++) {let x=u[i];u[i]=x<v?x:v;}
-		}
-		return this;
-	}
-
-
-	min(v) {
-		let ulen=this.length,vlen=v.length;
-		let u=this,r=new Vector(ulen,false);
-		if (vlen!==undefined) {
-			if (ulen!==vlen) {throw `Incompatible lengths ${ulen}!=${vlen}`;}
-			for (let i=0;i<ulen;i++) {let x=u[i],y=v[i];r[i]=x<y?x:y;}
-		} else {
-			for (let i=0;i<ulen;i++) {let x=u[i];r[i]=x<v?x:v;}
-		}
-		return r;
-	}
-
-
-	imax(v) {
-		let ulen=this.length,vlen=v.length;
-		let u=this;
-		if (vlen!==undefined) {
-			if (ulen!==vlen) {throw `Incompatible lengths ${ulen}!=${vlen}`;}
-			for (let i=0;i<ulen;i++) {let x=u[i],y=v[i];u[i]=x>y?x:y;}
-		} else {
-			for (let i=0;i<ulen;i++) {let x=u[i];u[i]=x>v?x:v;}
-		}
-		return this;
-	}
-
-
-	max(v) {
-		let ulen=this.length,vlen=v.length;
-		let u=this,r=new Vector(ulen,false);
-		if (vlen!==undefined) {
-			if (ulen!==vlen) {throw `Incompatible lengths ${ulen}!=${vlen}`;}
-			for (let i=0;i<ulen;i++) {let x=u[i],y=v[i];r[i]=x>y?x:y;}
-		} else {
-			for (let i=0;i<ulen;i++) {let x=u[i];r[i]=x>v?x:v;}
-		}
-		return r;
-	}
 
 
 	// ----------------------------------------
@@ -420,10 +245,9 @@ export class Vector extends Array {
 
 	dist2(v) {
 		// (u-v)^2
-		let u=this;
+		let u=this,sum=0;
 		let ulen=this.length,vlen=v.length;
 		if (ulen!==vlen) {throw `Incompatible lengths: ${ulen}!=${vlen}`;}
-		let sum=0;
 		for (let i=0;i<ulen;i++) {let x=u[i]-v[i];sum+=x*x;}
 		return sum;
 	}
@@ -445,7 +269,8 @@ export class Vector extends Array {
 
 	normalize() {
 		// Normalize the vector.
-		let u=this,len=this.length,mag=0;
+		let u=this,mag=0;
+		let len=this.length;
 		for (let i=0;i<len;i++) {
 			let x=u[i];
 			mag+=x*x;
@@ -462,8 +287,8 @@ export class Vector extends Array {
 
 	norm() {
 		// Return a new normal vector.
-		let len=this.length,mag=0;
-		let u=this,r=new Vector(len,false);
+		let len=this.length;
+		let u=this,r=new Vector(len,false),mag=0;
 		for (let i=0;i<len;i++) {
 			let x=u[i];
 			mag+=x*x;
@@ -479,9 +304,10 @@ export class Vector extends Array {
 
 
 	randomize() {
-		let u=this,len=this.length;
+		let u=this,mag;
+		let len=this.length;
 		if (!len) {return this;}
-		let mag,rnd=Vector.rnd;
+		let rnd=Vector.rnd;
 		do {
 			mag=0;
 			for (let i=0;i<len;i++) {
@@ -519,6 +345,28 @@ export class Matrix extends Array {
 	}
 
 
+	tostring(prec=3) {
+		// Format as
+		// [ a b ]
+		// [ c d ]
+		let cols=this.cols,rows=this.rows;
+		let elems=rows*cols,pad=0,s;
+		let arr=new Array(elems);
+		for (let i=0;i<elems;i++) {
+			arr[i]=s=this[i].toFixed(prec);
+			let l=s.length;pad=pad>l?pad:l;
+		}
+		let out="";
+		for (let r=0,i=0;r<rows;r++) {
+			out+="[ ";
+			for (let c=0;c<cols;c++) {out+=arr[i++].padStart(pad," ")+" ";}
+			out+="]\n";
+		}
+		return out;
+	}
+	toString(prec) {return this.tostring(prec);}
+
+
 	one() {
 		let elem=this;
 		let elems=this.length,cols=this.cols+1,c=0;
@@ -530,20 +378,22 @@ export class Matrix extends Array {
 	}
 
 
-	set(val=0) {
+	set(v=0) {
 		let elem=this;
 		let rows=this.rows,cols=this.cols;
-		let elems=rows*cols,vlen=val.length;
-		if (vlen===undefined) {
-			for (let i=0;i<elems;i++) {elem[i]=val;}
-		} else if (val instanceof Matrix) {
+		let elems=rows*cols,vlen=v.length;
+		if ((typeof v)==="number") {
+			for (let i=0;i<elems;i++) {elem[i]=v;}
+		} else if (v instanceof Matrix) {
 			if (vlen!==elems) {elem.length=vlen;}
-			this.rows=val.rows;
-			this.cols=val.cols;
-			for (let i=0;i<vlen;i++) {elem[i]=val[i];}
-		} else {
+			this.rows=v.rows;
+			this.cols=v.cols;
+			for (let i=0;i<vlen;i++) {elem[i]=v[i];}
+		} else if ((typeof v)==="object") {
 			if (vlen!==elems) {throw `invalid array dimensions: ${vlen}!=${elems}`;}
-			for (let i=0;i<vlen;i++) {elem[i]=val[i];}
+			for (let i=0;i<vlen;i++) {elem[i]=v[i];}
+		} else {
+			throw `Unrecognized matrix type: ${typeof v}`;
 		}
 		return this;
 	}
@@ -569,7 +419,7 @@ export class Matrix extends Array {
 
 	iadd(b) {
 		let rows=this.rows,cols=this.cols;
-		if (rows!==b.rows || cols!==b.cols) {throw `mat-mat dimensions: (${rows},${cols}) != (${b.rows},${b.cols})`;}
+		if (rows!==b.rows || cols!==b.cols) {throw `mat-mat dimensions: (${rows},${cols})!=(${b.rows},${b.cols})`;}
 		let elems=this.length;
 		let aelem=this,belem=b;
 		for (let i=0;i<elems;i++) {aelem[i]+=belem[i];}
@@ -582,7 +432,7 @@ export class Matrix extends Array {
 
 	isub(b) {
 		let rows=this.rows,cols=this.cols;
-		if (rows!==b.rows || cols!==b.cols) {throw `mat-mat dimensions: (${rows},${cols}) != (${b.rows},${b.cols})`;}
+		if (rows!==b.rows || cols!==b.cols) {throw `mat-mat dimensions: (${rows},${cols})!=(${b.rows},${b.cols})`;}
 		let elems=this.length;
 		let aelem=this,belem=b;
 		for (let i=0;i<elems;i++) {aelem[i]-=belem[i];}
@@ -604,7 +454,7 @@ export class Matrix extends Array {
 			return m;
 		} else if (bcols===undefined) {
 			// vector
-			if (acols!==belems) {throw `mat*vec dimensions: ${acols} != ${belems}`;}
+			if (acols!==belems) {throw `mat*vec dimensions: ${acols}!=${belems}`;}
 			let v=new Vector(arows,false);
 			for (let r=0,i=0;r<arows;r++) {
 				let sum=0;
@@ -614,7 +464,7 @@ export class Matrix extends Array {
 			return v;
 		}
 		// matrix
-		if (acols!==b.rows) {throw `A*B needs cols(A)=rows(B): ${acols} != ${b.rows}`;}
+		if (acols!==b.rows) {throw `A*B needs cols(A)=rows(B): ${acols}!=${b.rows}`;}
 		let m=new Matrix(arows,bcols,false);
 		let melems=arows*bcols;belems--;
 		let belem=b,melem=m;
@@ -821,7 +671,7 @@ export class Transform {
 			mat=params;
 		} else if ((params instanceof Vector) || params.length!==undefined) {
 			vec=params;
-		} else if (!isNaN(params)) {
+		} else if ((typeof params)==="number") {
 			dim=params;
 		} else {
 			// Pull attributes from a dict.
@@ -863,8 +713,17 @@ export class Transform {
 		// (A.apply(B)).apply(P) = A.apply(B.apply(P))
 		let amat=this.mat,avec=this.vec;
 		let bmat=b.mat,bvec=b.vec??b;
-		let vec=amat.mul(bvec).iadd(avec);
-		if (!bmat) {return vec;}
+		// This is called a lot, so unroll mat*point+vec.
+		// let vec=amat.mul(bvec).iadd(avec);
+		let dim=bvec.length;
+		let vec=new Vector(dim,false);
+		if (dim!==avec.length) {throw `mat*vec dimensions: ${dim}!=${avec.length}`;}
+		for (let r=0,i=0;r<dim;r++) {
+			let x=0;
+			for (let c=0;c<dim;c++) {x+=amat[i++]*bvec[c];}
+			vec[r]=x+avec[r];
+		}
+		if (bmat===undefined) {return vec;}
 		return new Transform({mat:amat.mul(bmat),vec:vec},false);
 	}
 
