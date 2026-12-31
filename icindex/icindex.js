@@ -1,7 +1,7 @@
 /*------------------------------------------------------------------------------
 
 
-icindex.js - v1.09
+icindex.js - v1.10
 
 Copyright 2026 Alec Dee - MIT license - SPDX: MIT
 2dee.net - akdee144@gmail.com
@@ -87,6 +87,9 @@ History
      Added ability exclusions and updated the stat table.
 1.09
      Updated ability exclusions for ICP 1.3.
+1.10
+     Added total cost column (total=coal+elec).
+     Fixed flying flag calculation for penguin.
 
 
 --------------------------------------------------------------------------------
@@ -574,7 +577,7 @@ class Creature {
 		this.assassinate=0;
 		this.flash=0;
 		this.headflashdisplay=0;
-		this.fly=0;
+		//this.fly=0;
 		this.infestation=0;
 		this.can_dig=0;
 		this.can_SRF=0;
@@ -670,7 +673,7 @@ class Creature {
 			this.assassinate|=limb.assassinate;
 			this.flash|=limb.flash;
 			this.headflashdisplay|=limb.headflashdisplay;
-			this.fly|=limb.fly;
+			//this.fly|=limb.fly;
 			this.infestation|=limb.infestation;
 			this.can_dig|=limb.can_dig;
 			this.can_SRF|=limb.can_SRF;
@@ -683,7 +686,9 @@ class Creature {
 			this.endurance_bonus|=limb.endurance_bonus;
 		}
 		// If we have wings, ignore land/water speed.
-		if (limbarr[7]!==null) {
+		this.fly=0;
+		if (this.airspeed>0) {
+			this.fly=1;
 			this.landspeed=0;
 			this.waterspeed=0;
 		}
@@ -700,12 +705,12 @@ class Creature {
 		for (let r of this.rangearr) {damage=Math.max(damage,r.damage);}
 		if (damage<=0) {damage=this.melee_damage;}
 		return this.ehp*damage/(this.coal+this.electricity);
-		// glass cannon rating
-		//return damage/(this.coal+this.electricity);
 	}
 
 
-	calcefficiency2() {
+	calcefficiency1() {
+		// glass cannon rating
+		//return damage/(this.coal+this.electricity);
 		// Better efficiency calculation.
 		// horn bonus, assuming armour=~0.3: (1-0.3*(1-0.35))/(1-0.3) = 1.15
 		let dps=0,poison=0;
@@ -914,6 +919,7 @@ class UI {
 			{name:"Range Damage",type:"range",min:0,max: 100,func:function(c){let m=0;for (let l of c.rangearr) {m=Math.max(m,l.damage);};return m;}},
 			{name:"Range Dist"  ,type:"range",min:0,max:  80,func:function(c){let m=0;for (let l of c.rangearr) {m=Math.max(m,l.max);};return m;}},
 			{name:"Stock"       ,type:"list" ,arr:[]},
+			{name:"Total Cost"  ,type:"range",min:0,max:2100,func:function(c){return c.coal+c.electricity;}},
 			{name:"Water Speed" ,type:"range",min:0,max:  50,func:function(c){return c.waterspeed;}}
 		];
 		this.uifiltable=document.getElementById("uifiltertable");
@@ -1104,6 +1110,7 @@ class UI {
 			{name:"Power"       ,func:function(c){return c.power;}},
 			{name:"Coal"        ,func:function(c){return c.coal;}},
 			{name:"Elec"        ,func:function(c){return c.electricity;}},
+			{name:"Total"       ,func:function(c){return c.coal+c.electricity;}},
 			{name:"Eff"         ,func:function(c){return c.calcefficiency();}},
 			{name:"Size"        ,func:function(c){return c.size;}},
 			{name:"HP"          ,func:function(c){return c.hitpoints;}},
@@ -1124,8 +1131,8 @@ class UI {
 		let columns=colattr.length;
 		// Create a new table and replace the old one.
 		let tbl=document.createElement("table");
-		let state=this;
 		// Create header columns and make them clickable.
+		let state=this;
 		let sortcol=this.sortcol;
 		let arrow="&nbsp;"+(this.sortord?"&#9650;":"&#9660;");
 		let tr=tbl.insertRow();
